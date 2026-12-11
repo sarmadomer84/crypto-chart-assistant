@@ -725,7 +725,33 @@
     let higherTimeframeInterval = "";
     let higherTimeframeError = "";
     const paperKey = () => "crypto-paper-futures-v2";
+    const marketPrefsKey = () => "crypto-chart-assistant-market-v1";
     const paperExecutionLockName = "crypto-chart-assistant-paper-simulator-v2";
+
+    function saveMarketPreferences() {
+      try {
+        localStorage.setItem(marketPrefsKey(), JSON.stringify({
+          symbol: symbolSelect.value,
+          interval: intervalSelect.value
+        }));
+      } catch (error) {}
+    }
+
+    function restoreMarketPreferences() {
+      try {
+        const saved = localStorage.getItem(marketPrefsKey());
+        if (!saved) return;
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed.symbol === "string" &&
+            Array.from(symbolSelect.options).some((option) => option.value === parsed.symbol)) {
+          symbolSelect.value = parsed.symbol;
+        }
+        if (parsed && typeof parsed.interval === "string" &&
+            Array.from(intervalSelect.options).some((option) => option.value === parsed.interval)) {
+          intervalSelect.value = parsed.interval;
+        }
+      } catch (error) {}
+    }
     const startingCash = 20;
     const tradeMargin = 5;
     const feeRate = 0.0005;
@@ -1016,8 +1042,8 @@
           reason: `${volatilityReasons.join(" و ")}؛ بازاڕ پڕجووڵەیە، بۆیە چاوەڕێ دەکات.`
         };
       }
-      const upTrend = adxValue >= adxThreshold && ema20 > ema50 && ema50 > ema200 &&
-        ema20Slope >= 0.1 && ema50Slope > 0;
+      const upTrend = adxValue >= adxThreshold && ema20 > ema50 &&
+        (ema50 > ema200 || ema20Slope >= 0.15) && ema20Slope >= 0.05;
       if (upTrend) {
         return {
           type: "trend_up",
@@ -1025,8 +1051,8 @@
           reason: `ڕەوتی سەرەوە بەهێزە: ${isolateLtr("ADX")} ${isolateLtr(formatNumber(adxValue, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))} و ${isolateLtr("EMA")} ـەکان هاوئاراستەن.`
         };
       }
-      const downTrend = adxValue >= adxThreshold && ema20 < ema50 && ema50 < ema200 &&
-        ema20Slope <= -0.1 && ema50Slope < 0;
+      const downTrend = adxValue >= adxThreshold && ema20 < ema50 &&
+        (ema50 < ema200 || ema20Slope <= -0.15) && ema20Slope <= -0.05;
       if (downTrend) {
         return {
           type: "trend_down",
@@ -1034,8 +1060,8 @@
           reason: `ڕەوتی خوارەوە بەهێزە: ${isolateLtr("ADX")} ${isolateLtr(formatNumber(adxValue, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))} و ${isolateLtr("EMA")} ـەکان هاوئاراستەن.`
         };
       }
-      const quietEmaSlopes = Math.abs(ema20Slope) <= 0.35 && Math.abs(ema50Slope) <= 0.35;
-      if (adxValue <= 20 && quietEmaSlopes && atrRatio <= 1.35 && bandWidthRatio <= 1.35) {
+      const quietEmaSlopes = Math.abs(ema50Slope) <= 0.45;
+      if (adxValue < adxThreshold && quietEmaSlopes && atrRatio < 1.6 && bandWidthRatio < 1.6) {
         return {
           type: "ranging",
           label: labelFor.ranging,
@@ -1148,8 +1174,8 @@
         latest.close * 0.0008
       );
       const swings = [
-        ...findConfirmedSwings(data, "high"),
-        ...findConfirmedSwings(data, "low")
+        ...findConfirmedSwings(data, "high", 180, 4),
+        ...findConfirmedSwings(data, "low", 180, 4)
       ];
       const levels = [];
       ["support", "resistance"].forEach((type) => {
@@ -1166,7 +1192,8 @@
             }
           });
       });
-      return { levels, tolerance };
+      const confirmedLevels = levels.filter((level) => level.touches >= 2);
+      return { levels: confirmedLevels.length >= 2 ? confirmedLevels : levels, tolerance };
     }
 
     function analyzeSupportResistance(data, atrValue, enabled) {
@@ -1425,7 +1452,7 @@
       const configuredStop = Number.isFinite(stopAtrMultiplier) && stopAtrMultiplier > 0;
       const volatilityDistance = Number.isFinite(atrValue) && atrValue > 0
         ? Math.min(Math.max(atrValue / entryPrice * (configuredStop ? stopAtrMultiplier : 1.5),
-          configuredStop ? 0.001 : 0.005), 0.03) * entryPrice
+          configuredStop ? 0.001 : 0.0025), 0.03) * entryPrice
         : entryPrice * 0.01;
       const liquidationDistance = entryPrice * (0.9 / effectiveLeverage) * 0.8;
       const riskDistance = Math.min(volatilityDistance, liquidationDistance);
@@ -1685,16 +1712,16 @@
         minimumAdx: adxMinimum
       });
       const longRangeChecks = [
-        rangePosition <= 0.2,
-        rsiValue !== null && rsiValue <= 30,
-        latest.low <= lower && latest.close > lower,
-        latest.close > latest.open && candleBodyRatio >= 0.3 && candleClosePosition >= 0.65
+        rangePosition <= 0.28,
+        rsiValue !== null && rsiValue <= 38,
+        latest.low <= lower * 1.0005 && latest.close > lower * 0.999,
+        latest.close > latest.open && candleBodyRatio >= 0.25 && candleClosePosition >= 0.55
       ];
       const shortRangeChecks = [
-        rangePosition >= 0.8,
-        rsiValue !== null && rsiValue >= 70,
-        latest.high >= upper && latest.close < upper,
-        latest.close < latest.open && candleBodyRatio >= 0.3 && candleClosePosition <= 0.35
+        rangePosition >= 0.72,
+        rsiValue !== null && rsiValue >= 62,
+        latest.high >= upper * 0.9995 && latest.close < upper * 1.001,
+        latest.close < latest.open && candleBodyRatio >= 0.25 && candleClosePosition <= 0.45
       ];
       const longRangeSetup = marketRegime.type === "ranging" && longRangeChecks.every(Boolean);
       const shortRangeSetup = marketRegime.type === "ranging" && shortRangeChecks.every(Boolean);
@@ -1783,9 +1810,9 @@
           ? confirmedBreakout || (adxValue !== null && adxValue >= adxMinimum && rangePosition >= 0.08 && rangePosition <= 0.35)
           : false;
       const candleQualityPasses = candidateDirection === "long"
-        ? candleBodyRatio >= 0.4 && candleClosePosition >= 0.65
+        ? candleBodyRatio >= 0.3 && candleClosePosition >= 0.55
         : candidateDirection === "short"
-          ? candleBodyRatio >= 0.4 && candleClosePosition <= 0.35
+          ? candleBodyRatio >= 0.3 && candleClosePosition <= 0.45
           : false;
       const candleSizePasses = atrValue !== null && candleRange <= atrValue * 2.2;
       const trendQualityPasses = candidateDirection &&
@@ -1795,13 +1822,13 @@
         rangeFilterPasses && candleQualityPasses && candleSizePasses
         ? candidateDirection : null;
       const longPullback = marketRegime.type === "trend_up" && atrValue !== null && e20 !== null &&
-        latest.low <= e20 + atrValue * 0.2 && latest.close >= e20 &&
-        latest.close <= e20 + atrValue * 1.1 && latest.close > latest.open &&
-        candleBodyRatio >= 0.3 && candleClosePosition >= 0.6;
+        latest.low <= e20 + atrValue * 0.35 && latest.close >= e20 - atrValue * 0.1 &&
+        latest.close <= e20 + atrValue * 1.3 && latest.close > latest.open &&
+        candleBodyRatio >= 0.25 && candleClosePosition >= 0.55;
       const shortPullback = marketRegime.type === "trend_down" && atrValue !== null && e20 !== null &&
-        latest.high >= e20 - atrValue * 0.2 && latest.close <= e20 &&
-        latest.close >= e20 - atrValue * 1.1 && latest.close < latest.open &&
-        candleBodyRatio >= 0.3 && candleClosePosition <= 0.4;
+        latest.high >= e20 - atrValue * 0.35 && latest.close <= e20 + atrValue * 0.1 &&
+        latest.close >= e20 - atrValue * 1.3 && latest.close < latest.open &&
+        candleBodyRatio >= 0.25 && candleClosePosition <= 0.45;
       const trendSetupDirection = marketRegime.type === "trend_up"
         ? (breakoutDirection === "long" || longPullback ? "long" : null)
         : marketRegime.type === "trend_down"
@@ -1816,7 +1843,7 @@
         ? rangeRequiredConfidence : requiredConfidence;
       const trendFiltersPass = trendSetupDirection &&
         candidateDirection === trendSetupDirection && confidence > requiredConfidence &&
-        technicalConfirmations >= 3 && candidateWeight >= 4 && candleQualityPasses && candleSizePasses;
+        technicalConfirmations >= 2 && candidateWeight >= 3 && candleQualityPasses && candleSizePasses;
       let strategyGateReason = "";
       let strategySetupReason = "";
       let signalDirection = legacySignalDirection;
@@ -1895,8 +1922,8 @@
           trendSetupDirection && candidateDirection === trendSetupDirection;
         if (alignedTrendSetup && !signalDirection) {
           if (confidence <= requiredConfidence) gateReasons.push(`هێز دەبێت زیاتر بێت لە ${isolateLtr(`${requiredConfidence}%`)}`);
-          if (technicalConfirmations < 3) gateReasons.push("کەمتر لە 3 پشتگیریی تەکنیکی");
-          if (candidateWeight < 4) gateReasons.push("کێشی پشتگیری کەمە");
+          if (technicalConfirmations < 2) gateReasons.push("کەمتر لە 2 پشتگیریی تەکنیکی");
+          if (candidateWeight < 3) gateReasons.push("کێشی پشتگیری کەمە");
           if (!candleQualityPasses) gateReasons.push("شەمعدان جەستەی بەهێز نییە یان داخستنەکەی لە ئاراستەی ئاماژە دوورە");
           if (!candleSizePasses) gateReasons.push(`شەمعدان بە پێی ${isolateLtr("ATR")} زۆر گەورەیە؛ شوێنی داخڵبوون دوای جووڵە مەترسیدارە`);
         }
@@ -1909,9 +1936,13 @@
         if (!candleQualityPasses) gateReasons.push("شەمعدان جەستەی بەهێز نییە یان داخستنەکەی لە ئاراستەی ئاماژە دوورە");
         if (!candleSizePasses) gateReasons.push(`شەمعدان بە پێی ${isolateLtr("ATR")} زۆر گەورەیە؛ شوێنی داخڵبوون دوای جووڵە مەترسیدارە`);
       }
+      const requiredConfirmationsCount = regimeFilterEnabled &&
+        (marketRegime.type === "trend_up" || marketRegime.type === "trend_down") ? 2 : 3;
+      const requiredCandidateWeight = regimeFilterEnabled &&
+        (marketRegime.type === "trend_up" || marketRegime.type === "trend_down") ? 3 : 4;
       const displayedConfirmations = regimeFilterEnabled && marketRegime.type === "ranging"
         ? `${Math.max(longRangeChecks.filter(Boolean).length, shortRangeChecks.filter(Boolean).length)}/4`
-        : `${technicalConfirmations} (لانیکەم ${isolateLtr("3")})`;
+        : `${technicalConfirmations} (لانیکەم ${isolateLtr(String(requiredConfirmationsCount))})`;
       const moduleScore = technicalScore - baseTechnicalScore;
       const summary = `هێزی ئاماژە ${isolateLtr(`${signalConfidence}%`)} · پشتگیری ${isolateLtr(displayedConfirmations)} · ` +
         `سنوور > ${isolateLtr(`${appliedConfidenceThreshold}%`)}. نمرەی تەکنیکی ${isolateLtr(`${technicalScore > 0 ? "+" : ""}${technicalScore}`)} · ` +
@@ -1941,9 +1972,9 @@
         { id: "technicalDirection", applicable: true, passed: Boolean(candidateDirection) },
         { id: "confidenceThreshold", applicable: true, passed: signalConfidence > appliedConfidenceThreshold },
         { id: "technicalConfirmations", applicable: !rangeStrategyActive,
-          passed: rangeStrategyActive || technicalConfirmations >= 3 },
+          passed: rangeStrategyActive || technicalConfirmations >= requiredConfirmationsCount },
         { id: "candidateWeight", applicable: !rangeStrategyActive,
-          passed: rangeStrategyActive || candidateWeight >= 4 },
+          passed: rangeStrategyActive || candidateWeight >= requiredCandidateWeight },
         { id: "marketRegimeSetup", applicable: regimeFilterEnabled,
           passed: !regimeFilterEnabled || Boolean(strategySetupReason) },
         { id: "rangeSetup", applicable: rangeStrategyActive,
@@ -2111,7 +2142,9 @@
       const confPass = effectiveConfidence > diag.appliedConfidenceThreshold;
       const confirmPass = isRanging
         ? Boolean(diag.rangeSetupDirection)
-        : (analysis.technicalConfirmations >= 3 && diag.candidateWeight >= 4);
+        : isTrend
+          ? (analysis.technicalConfirmations >= 2 && diag.candidateWeight >= 3)
+          : (analysis.technicalConfirmations >= 3 && diag.candidateWeight >= 4);
 
       let regimePass = false;
       let regimeStatusNote = "";
@@ -2195,27 +2228,27 @@
       const confirmActual = isRanging
         ? `${Math.max(diag.longRangeChecksCount, diag.shortRangeChecksCount)}/4 (پشکنینی ڕینج)`
         : `${analysis.technicalConfirmations} (کێش ${diag.candidateWeight})`;
-      const confirmRequired = isRanging ? "4/4" : ">= 3 (کێش >= 4)";
+      const confirmRequired = isRanging ? "4/4" : isTrend ? ">= 2 (کێش >= 3)" : ">= 3 (کێش >= 4)";
 
       const adxText = analysis.adxValue === null
         ? "—" : formatNumber(analysis.adxValue, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
       const adxRegimeActual = `ADX ${adxText} · ${regime.label || "نادیار"}${regimeStatusNote ? ` (${regimeStatusNote})` : ""}`;
       const adxRegimeRequired = analysis.regimeFilterEnabled
-        ? `ڕەوت (ADX >= ${diag.adxMinimum} + setup) یان ڕینج (ADX <= 20)`
+        ? `ڕەوت (ADX >= ${diag.adxMinimum} + setup) یان ڕینج (ADX < ${diag.adxMinimum})`
         : `ADX >= ${diag.adxMinimum}`;
 
       const candleQualityActual = `جەستە ${fmtPct(analysis.candleBodyRatio * 100)} · داخستن ${fmtPct(analysis.candleClosePosition * 100)}`;
       const candleQualityRequired = isRanging
         ? (rangeTargetDir === "long"
-          ? "جەستە >= 30% و داخستن >= 65% (سەوز)"
+          ? "جەستە >= 25% و داخستن >= 55% (سەوز)"
           : rangeTargetDir === "short"
-            ? "جەستە >= 30% و داخستن <= 35% (سوور)"
-            : "جەستە >= 30% و داخستن >= 65% / <= 35%")
+            ? "جەستە >= 25% و داخستن <= 45% (سوور)"
+            : "جەستە >= 25% و داخستن >= 55% / <= 45%")
         : (analysis.candidateDirection === "long"
-          ? "جەستە >= 40% و داخستن >= 65%"
+          ? "جەستە >= 30% و داخستن >= 55%"
           : analysis.candidateDirection === "short"
-            ? "جەستە >= 40% و داخستن <= 35%"
-            : "جەستە >= 40% و داخستن >= 65% / <= 35%");
+            ? "جەستە >= 30% و داخستن <= 45%"
+            : "جەستە >= 30% و داخستن >= 55% / <= 45%");
 
       const candleSizeRatio = analysis.atrValue !== null && analysis.atrValue > 0
         ? diag.candleRange / analysis.atrValue : null;
@@ -2753,7 +2786,7 @@
       const volatilityStop = configuredStop
         ? Math.min(Math.max(atrValue / entryPrice * stopAtrMultiplier, 0.001), 0.03)
         : Number.isFinite(atrValue) && atrValue > 0
-          ? Math.min(Math.max(atrValue / entryPrice * 1.5, 0.005), 0.03) : 0.01;
+          ? Math.min(Math.max(atrValue / entryPrice * 1.5, 0.0025), 0.03) : 0.01;
       const liquidationDistance = 0.9 / leverage;
       const stopDistance = Math.min(entryPrice * volatilityStop,
         entryPrice * liquidationDistance * 0.8);
@@ -2840,7 +2873,8 @@
     function newPaperState() {
       return {
         version: 2, enabled: true, leverage: 1, realizedPnl: 0, trades: [],
-        position: null, lastProcessedTime: 0, cooldownUntil: 0,
+        position: null, lastProcessedTime: 0, lastProcessedSymbol: "", lastProcessedInterval: "",
+        cooldownUntil: 0,
         cooldownSymbol: "", cooldownInterval: "",
         confidenceAdjustments: {}, confidenceAdjustmentResetAt: 0, confidenceAdjustmentLog: [],
         riskSettings: defaultRiskSettings(),
@@ -2873,6 +2907,8 @@
         throw new Error("زانیاریی پۆزیشنی کراوە لە فایلەکەدا دروست نییە.");
       }
       if (!Number.isFinite(state.cooldownUntil)) state.cooldownUntil = 0;
+      if (typeof state.lastProcessedSymbol !== "string") state.lastProcessedSymbol = "";
+      if (typeof state.lastProcessedInterval !== "string") state.lastProcessedInterval = "";
       if (typeof state.cooldownSymbol !== "string") state.cooldownSymbol = "";
       if (typeof state.cooldownInterval !== "string") state.cooldownInterval = "";
       if (state.position && !Number.isFinite(state.position.entryScore)) state.position.entryScore = 0;
@@ -3152,6 +3188,14 @@
         paperState = saved ? validatePaperState(JSON.parse(saved)) : newPaperState();
         $("leverage").value = String(paperState.leverage);
         syncLiveRiskControls(paperState.riskSettings);
+        if (paperState.position) {
+          if (Array.from(symbolSelect.options).some((option) => option.value === paperState.position.symbol)) {
+            symbolSelect.value = paperState.position.symbol;
+          }
+          if (Array.from(intervalSelect.options).some((option) => option.value === paperState.position.interval)) {
+            intervalSelect.value = paperState.position.interval;
+          }
+        }
       } catch (error) {
         paperState = newPaperState();
         $("history-storage-status").textContent =
@@ -3165,6 +3209,8 @@
         loadMarket();
         return;
       }
+      const initialSymbol = symbolSelect.value;
+      const initialInterval = intervalSelect.value;
       try {
         navigator.locks.request(paperExecutionLockName, { mode: "exclusive" }, async (lock) => {
           if (!lock) return;
@@ -3182,7 +3228,10 @@
             }
           }
           updatePaperUI(Number.isFinite(livePrice) ? livePrice : NaN);
-          loadMarket();
+          if (symbolSelect.value !== initialSymbol || intervalSelect.value !== initialInterval) {
+            if (!backtestDatesCustomized) initializeBacktestDates();
+            loadMarket();
+          }
           await new Promise(() => {});
         }).catch((error) => {
           paperExecutionLockError = `هەڵە لە وەرگرتنی قوفڵ: ${error.message}`;
@@ -3496,7 +3545,10 @@
 
     function processPaperUpdate(candle, isClosed) {
       if (!paperState || !canControlPaperState()) return;
-      if (isClosed && candle.time <= paperState.lastProcessedTime) return;
+      const sameProcessedStream = (!paperState.lastProcessedSymbol && !paperState.lastProcessedInterval) ||
+        (paperState.lastProcessedSymbol === symbolSelect.value &&
+         paperState.lastProcessedInterval === intervalSelect.value);
+      if (isClosed && sameProcessedStream && candle.time <= paperState.lastProcessedTime) return;
       let changed = false;
       const settings = normalizeRiskSettings(paperState.riskSettings);
       const analysisData = isClosed ? candles.filter((item) => item.time <= candle.time) : null;
@@ -3607,7 +3659,11 @@
           paperRiskBlock = blockReason;
         }
       }
-      if (isClosed) paperState.lastProcessedTime = candle.time;
+      if (isClosed) {
+        paperState.lastProcessedTime = candle.time;
+        paperState.lastProcessedSymbol = symbolSelect.value;
+        paperState.lastProcessedInterval = intervalSelect.value;
+      }
       if (changed || isClosed) {
         savePaperState();
         updatePaperUI(Number.isFinite(livePrice) ? livePrice : candle.close);
@@ -5964,6 +6020,7 @@
     }
 
     function changeMarket() {
+      saveMarketPreferences();
       if (canControlPaperState() && paperState && paperState.position) {
         const position = paperState.position;
         const timestamp = Number.isFinite(liveTime) ? liveTime : Date.now();
@@ -5975,6 +6032,8 @@
       if (canControlPaperState() && paperState) {
         paperState.pendingEntry = null;
         paperState.lastProcessedTime = 0;
+        paperState.lastProcessedSymbol = "";
+        paperState.lastProcessedInterval = "";
         savePaperState();
       }
       updateNewsSummary();
@@ -6111,6 +6170,7 @@
       }
     });
     runSelfTests();
+    restoreMarketPreferences();
     window.addEventListener("storage", handlePaperStorageChange);
     updateLeverageWarning();
     initializeBacktestDates();
