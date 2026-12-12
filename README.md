@@ -12,5 +12,7 @@ The GitHub Actions workflow deploys `crypto-chart-assistant.html` as the site's 
 - Paper-trade fees are simulated at 0.05% on entry and 0.05% on exit.
 - Prices use public Binance market data; headlines come from public RSS feeds.
 - Signal ratings are heuristic, not win probabilities or guarantees.
-- Directional news contributes one weighted vote at the default setting, with an adjustable weight; news alone cannot create a trade. Strong opposing news and high-risk headlines can still block entries.
-- Range entries now need at least 3 of 4 setup checks, including a directionally confirming rejection candle. The 60% win-rate goal is not guaranteed; historical backtests do not include archived news and cannot validate the combined chart-and-news strategy.
+- News is scored from 0–3 and weighted at 0, 0.5, or 1; news alone cannot create a trade. Opposing score 2+ blocks a signal, optional veto requires aligned score 2+, and high-risk headlines pause new entries for 30 minutes.
+- Strategy defaults are strict: ranging entries require 4/4 checks, and confidence must be greater than its threshold. The live risk settings and backtest settings can independently opt into 3/4 range checks (with a rejection candle) and an inclusive confidence comparison (>=); these switches do not alter numeric thresholds.
+- The pooled backtest can exclude ranging entries and reports pooled breakdowns by regime, direction, coin, and exit reason. Live paper entries require a connected WebSocket and candle data no older than two intervals.
+- The 60% win-rate goal is not guaranteed; historical backtests do not include archived news and cannot validate the combined chart-and-news strategy.

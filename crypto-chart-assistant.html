@@ -491,7 +491,7 @@
       <div class="news-head">
         <div>
           <h2 id="news-title">هەواڵ و شیکردنەوەی بازاڕ</h2>
-          <p class="muted">سەردێڕەکان لە <bdi dir="ltr">RSS</bdi> ـی <bdi dir="ltr">Cointelegraph</bdi>، <bdi dir="ltr">Decrypt</bdi>، <bdi dir="ltr">Blockworks</bdi> و <bdi dir="ltr">CryptoSlate</bdi> وەردەگیرێن. کاریگەریی هەواڵ تەنها ±0.5 نمرەیە و بە تەنها ئاماژە یان مامەڵە دروست ناکات. لە دۆزینەوەی هەواڵی مەترسیدار، چوونەژوورەوەی نوێ بۆ 30 خولەک ڕادەگیرێت؛ کرتە بکە بۆ خوێندنەوەی تەواو.</p>
+          <p class="muted">سەردێڕەکان لە <bdi dir="ltr">RSS</bdi> ـی <bdi dir="ltr">Cointelegraph</bdi>، <bdi dir="ltr">Decrypt</bdi>، <bdi dir="ltr">Blockworks</bdi> و <bdi dir="ltr">CryptoSlate</bdi> وەردەگیرێن. نمرەی هەواڵ 0–3 ـە و کاریگەرییەکەی بە کێشی 0، 0.5 یان 1 دیاری دەکرێت؛ هەواڵ بە تەنها ئاماژە دروست ناکات. هەواڵی بەهێزی پێچەوانە (نمرەی 2+) ئاماژە ڕەت دەکاتەوە؛ ئەگەر veto چالاک بێت، هەواڵی هاوتای بەهێز (2+) پێویستە. هەواڵی مەترسیدار چوونەژوورەوەی نوێ بۆ 30 خولەک ڕادەگرێت؛ کرتە بکە بۆ خوێندنەوەی تەواو.</p>
         </div>
         <button id="news-refresh" type="button">نوێکردنەوەی هەواڵ</button>
       </div>
@@ -768,6 +768,7 @@
     let requestController = null;
     let backtestController = null;
     let socket = null;
+    let liveSocketConnected = false;
     let socketGeneration = 0;
     let reconnectDelay = 1000;
     let reconnectTimer = null;
@@ -2335,6 +2336,7 @@
       { id: "higherTimeframe", label: "هاوتابوونی تایم‌فریمی بەرزتر" },
       { id: "newsPause", label: "ڕاگرتن بەهۆی هەواڵ", liveOnly: true },
       { id: "newsDirection", label: "دژی هەواڵی بەهێز", liveOnly: true },
+      { id: "liveData", label: "پەیوەندی WebSocket و تازەییی شەمعدان", liveOnly: true },
       { id: "cooldown", label: "ماوەی پشوو (Cooldown)" },
       { id: "dailyLossLimit", label: "سنووری زیانی ڕۆژانە" },
       { id: "consecutiveLossPause", label: "وەستان لە دوای زنجیرەی دۆڕان" },
@@ -2352,6 +2354,23 @@
         return { dateKey, dayStartEquity: fallbackEquity, dailyPnl: 0, consecutiveLosses: 0, pauseUntil: 0 };
       }
       return state.riskState;
+    }
+
+    function getLiveEntryDataGate(data = candles, interval = intervalSelect.value,
+      webSocketConnected = liveSocketConnected, now = Date.now()) {
+      const period = intervalMilliseconds[interval];
+      const latest = data && data.length ? data[data.length - 1] : null;
+      const reasons = [];
+      if (!webSocketConnected) reasons.push("WebSocket disconnected.");
+      if (!latest || !Number.isFinite(latest.time) || !Number.isFinite(period) || period <= 0) {
+        reasons.push("Latest candle unavailable.");
+      } else if (now - (latest.time + period) > 2 * period) {
+        reasons.push("Latest candle older than 2 intervals.");
+      }
+      return {
+        passed: reasons.length === 0,
+        reason: reasons.length ? reasons.join(" ") : "WebSocket connected; latest candle is within 2 intervals."
+      };
     }
 
     function evaluateCandleGates({ analysis, symbol, closedAt, settings, cooldownActive,
@@ -2445,6 +2464,8 @@
             id: "newsDirection",
             passed: !analysis.diagnostics.newsConflictReason
           });
+          const liveDataGate = liveState && liveState.liveDataGate;
+          gates.push({ id: "liveData", passed: Boolean(liveDataGate && liveDataGate.passed) });
           gates.push(
             { id: "paperToggle", passed: Boolean(liveState && liveState.paperEnabled) },
             { id: "simulatorLock", passed: Boolean(liveState && liveState.lockHeld) }
@@ -2585,6 +2606,13 @@
           passed: !newsConflictReason,
           actual: newsConflictReason || "هەواڵی بەهێزی پێچەوانە نییە",
           required: "بێ هەواڵی بەهێزی پێچەوانە"
+        });
+        const liveDataGate = liveState && liveState.liveDataGate;
+        gates.push({
+          id: "liveData",
+          passed: Boolean(liveDataGate && liveDataGate.passed),
+          actual: liveDataGate ? liveDataGate.reason : "WebSocket disconnected.",
+          required: "WebSocket connected; latest candle no older than 2 intervals"
         });
         const paperEnabled = Boolean(liveState && liveState.paperEnabled);
         const lockHeld = Boolean(liveState && liveState.lockHeld);
@@ -3798,6 +3826,13 @@
         passesConfidenceThreshold(75, 75, { allowEqualConfidence: true }));
       assertTrue("Confidence relaxed mode still rejects below threshold",
         !passesConfidenceThreshold(74, 75, { allowEqualConfidence: true }));
+      const freshnessPeriod = intervalMilliseconds["15m"];
+      assertTrue("Live entry data: exactly two intervals old remains allowed",
+        getLiveEntryDataGate([{ time: 0 }], "15m", true, 3 * freshnessPeriod).passed);
+      assertTrue("Live entry data: older than two intervals is blocked",
+        !getLiveEntryDataGate([{ time: 0 }], "15m", true, 3 * freshnessPeriod + 1).passed);
+      assertTrue("Live entry data: disconnected WebSocket is blocked",
+        !getLiveEntryDataGate([{ time: 0 }], "15m", false, freshnessPeriod).passed);
       assertNear("Range confidence: three checks produce 75%",
         rangeChecksConfidence([true, true, false, true]), 75);
 
@@ -3960,6 +3995,7 @@
       if (isClosed && sameProcessedStream && candle.time <= paperState.lastProcessedTime) return;
       let changed = false;
       const settings = normalizeRiskSettings(paperState.riskSettings);
+      const liveDataGate = getLiveEntryDataGate(candles, intervalSelect.value, liveSocketConnected);
       const analysisData = isClosed ? candles.filter((item) => item.time <= candle.time) : null;
       const closedAt = isClosed ? candle.time + intervalMilliseconds[intervalSelect.value] : Date.now();
       const analysis = isClosed ? analyze(analysisData, {
@@ -4004,7 +4040,8 @@
         } else if (candle.time === pending.entryTime &&
             pending.symbol === symbolSelect.value && pending.interval === intervalSelect.value) {
           const newsPauseReason = formatHighRiskNewsPause(getHighRiskNewsPause());
-          const blockReason = newsPauseReason || riskEntryBlock(paperState, settings, candle.time);
+          const blockReason = !liveDataGate.passed ? liveDataGate.reason
+            : newsPauseReason || riskEntryBlock(paperState, settings, candle.time);
           if (blockReason) {
             paperRiskBlock = newsPauseReason ? "" : blockReason;
             paperState.pendingEntry = null;
@@ -4045,8 +4082,9 @@
         const coolingDown = paperState.cooldownSymbol === symbolSelect.value &&
           paperState.cooldownInterval === intervalSelect.value &&
           candle.time < paperState.cooldownUntil;
-        const blockReason = riskEntryBlock(paperState, settings,
-          candle.time + intervalMilliseconds[intervalSelect.value]);
+        const blockReason = !liveDataGate.passed ? liveDataGate.reason
+          : riskEntryBlock(paperState, settings,
+            candle.time + intervalMilliseconds[intervalSelect.value]);
         if (!coolingDown && !blockReason) {
           paperRiskBlock = "";
           const period = intervalMilliseconds[intervalSelect.value];
@@ -6375,6 +6413,7 @@
 
     function disconnectLive() {
       socketGeneration++;
+      liveSocketConnected = false;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       reconnectTimer = null;
       if (socket) {
@@ -6382,6 +6421,7 @@
         socket.close();
         socket = null;
       }
+      refreshLiveDataDiagnostic();
     }
 
     function scheduleLiveReconnect(generation) {
@@ -6432,13 +6472,32 @@
       allPassedCount: 0,
       evaluatedKeys: new Set(),
       gatePassCounts: Object.fromEntries(diagnosticGateDefinitions.map((gate) => [gate.id, 0])),
-      lastEvaluation: null
+      lastEvaluation: null,
+      liveDataGate: null
     };
+
+    function refreshLiveDataDiagnostic() {
+      const current = getLiveEntryDataGate();
+      const previous = diagnosticsState.liveDataGate;
+      diagnosticsState.liveDataGate = current;
+      const last = diagnosticsState.lastEvaluation;
+      const gate = last && last.gates.find((item) => item.id === "liveData");
+      const changed = !previous || previous.passed !== current.passed ||
+        previous.reason !== current.reason ||
+        (gate && (gate.passed !== current.passed || gate.actual !== current.reason));
+      if (gate) {
+        gate.passed = current.passed;
+        gate.actual = current.reason;
+        gate.required = "WebSocket connected; latest candle no older than 2 intervals";
+      }
+      if (changed) renderDiagnosticsPanel();
+    }
 
     function buildCandleCloseDiagnostics(candle, symbol, interval) {
       const period = intervalMilliseconds[interval];
       const closedAt = candle.time + period;
       const settings = paperState ? normalizeRiskSettings(paperState.riskSettings) : defaultRiskSettings();
+      const liveDataGate = getLiveEntryDataGate(candles, interval, liveSocketConnected);
       const analysisData = candles.filter((item) => item.time <= candle.time);
       if (!analysisData.length) return null;
       const analysis = analyze(analysisData, {
@@ -6467,7 +6526,8 @@
         liveState: {
           paperEnabled: Boolean(paperState && paperState.enabled),
           lockHeld: canControlPaperState(),
-          lockSupported: paperExecutionLockSupported
+          lockSupported: paperExecutionLockSupported,
+          liveDataGate
         },
         formatValues: true
       });
@@ -6499,6 +6559,13 @@
         if (allPassed) diagnosticsState.allPassedCount++;
       }
       diagnosticsState.lastEvaluation = evaluation;
+      const liveDataGate = evaluation.gates.find((gate) => gate.id === "liveData");
+      if (liveDataGate) {
+        diagnosticsState.liveDataGate = {
+          passed: liveDataGate.passed,
+          reason: liveDataGate.actual
+        };
+      }
       renderDiagnosticsPanel();
     }
 
@@ -6539,6 +6606,14 @@
       const gatesById = last
         ? Object.fromEntries(last.gates.map((gate) => [gate.id, gate]))
         : {};
+      if (!last) {
+        const liveDataGate = diagnosticsState.liveDataGate || getLiveEntryDataGate();
+        gatesById.liveData = {
+          passed: liveDataGate.passed,
+          actual: liveDataGate.reason,
+          required: "WebSocket connected; latest candle no older than 2 intervals"
+        };
+      }
       const body = $("diagnostics-gates");
       body.replaceChildren();
       diagnosticGateDefinitions.forEach((definition) => {
@@ -6584,6 +6659,8 @@
 
     function connectLive() {
       const generation = ++socketGeneration;
+      liveSocketConnected = false;
+      refreshLiveDataDiagnostic();
       const symbol = symbolSelect.value.toLowerCase();
       const streams = `${symbol}@trade/${symbol}@kline_${intervalSelect.value}` +
         (higherTimeframeInterval ? `/${symbol}@kline_${higherTimeframeInterval}` : "");
@@ -6592,9 +6669,11 @@
         socket = new WebSocket(`wss://stream.binance.com:9443/stream?streams=${streams}`);
         socket.onopen = () => {
           if (generation !== socketGeneration) return;
+          liveSocketConnected = true;
           reconnectDelay = 1000;
           $("status").classList.remove("error");
           $("status").innerHTML = '<i class="stream-dot"></i>نرخی زیندوو · <bdi dir="ltr">Binance</bdi>';
+          refreshLiveDataDiagnostic();
         };
         socket.onmessage = (event) => {
           if (generation !== socketGeneration) return;
@@ -6644,19 +6723,25 @@
         };
         socket.onerror = () => {
           if (generation === socketGeneration) {
+            liveSocketConnected = false;
             $("status").classList.add("error");
             $("status").textContent = "پەیوەندی WebSocket کێشەی هەیە؛ هەوڵی پەیوەندییەوە دەدرێت.";
+            refreshLiveDataDiagnostic();
           }
         };
         socket.onclose = () => {
           if (generation !== socketGeneration) return;
+          liveSocketConnected = false;
           $("status").classList.add("error");
           $("status").textContent = "پەیوەندی زیندوو پچڕا؛ دووبارە هەوڵ دەدرێت...";
+          refreshLiveDataDiagnostic();
           scheduleLiveReconnect(generation);
         };
       } catch (error) {
+        liveSocketConnected = false;
         $("status").classList.add("error");
         $("status").textContent = `نەتوانرا پەیوەندی زیندوو دروست بکرێت: ${error.message}`;
+        refreshLiveDataDiagnostic();
         scheduleLiveReconnect(generation);
       }
     }
@@ -6782,6 +6867,7 @@
       $("candle-timer").textContent = time;
       const diagNext = $("diag-next-eval");
       if (diagNext) diagNext.textContent = time;
+      refreshLiveDataDiagnostic();
     }
 
     document.querySelectorAll(".nav-tab").forEach((tab) => {
