@@ -504,9 +504,12 @@
           <label>لە بەرواری (UTC)<input id="backtest-from" type="date"></label>
           <label>تا بەرواری (UTC)<input id="backtest-to" type="date"></label>
           <label>ژمارەی زۆرترین شەمعدان
-            <select id="backtest-limit" dir="ltr"><option value="1000">1,000</option><option value="2000">2,000</option><option value="5000" selected>5,000</option></select>
+            <select id="backtest-limit" dir="ltr"><option value="1000">1,000</option><option value="2000">2,000</option><option value="5000" selected>5,000</option><option value="10000">10,000</option><option value="20000">20,000</option></select>
           </label>
           <button id="backtest-run" type="button">دەستپێکردنی تاقیکردنەوە</button>
+          <label><span data-t="allCoinsLimit"></span><select id="backtest-all-limit" dir="ltr"><option value="1000">1,000</option><option value="2000">2,000</option><option value="5000">5,000</option><option value="10000">10,000</option><option value="20000" selected>20,000</option></select></label>
+          <button id="backtest-all-run" type="button" data-t="allCoinsRun"></button>
+          <button id="backtest-all-abort" class="secondary" type="button" data-t="allCoinsAbort" hidden></button>
           <button id="backtest-ablation" class="secondary" type="button">Ablation test ـی ماژوولەکان</button>
           <button id="backtest-walkforward" class="secondary" type="button">Walk-forward · پشکنینی 70/30</button>
         </div>
@@ -598,6 +601,14 @@
             </div>
           </section>
         </div>
+        <section id="backtest-all-results" class="backtest-side" hidden>
+          <h3 data-t="allCoinsResults"></h3>
+          <p id="backtest-all-summary" class="muted"></p>
+          <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-head"></thead><tbody id="backtest-all-rows"></tbody></table></div>
+          <h3 data-t="allCoinsTradeList"></h3>
+          <button id="backtest-all-export" class="secondary" type="button" data-t="allCoinsExport"></button>
+          <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-trade-head"></thead><tbody id="backtest-all-trades"></tbody></table></div>
+        </section>
         <section id="backtest-ablation-results" class="backtest-side" hidden>
           <h3>بەراوردی Ablation</h3>
           <div class="table-wrap">
@@ -650,6 +661,7 @@
       ناوی نیشاندەرەکان (RSI، MACD، EMA، ATR، ADX) و ئاراستەکان (LONG، SHORT) بە لاتینی دەمێننەوە.
     */
     const T = Object.freeze({
+      notApplicable: "گونجاو نییە",
       appTitle: "یاریدەدەری بازاڕی کریپتۆ",
       description: "یاریدەدەری بازاڕی کریپتۆ بە زمانی کوردیی سۆرانی؛ چارت، هەواڵ و سیمولەیشنی خەیاڵی.",
       subtitle: "نرخی زیندوو، هەواڵی بازاڕ و تاقیکردنەوەی مامەڵە بە پارەی خەیاڵی.",
@@ -671,8 +683,34 @@
       rtlTestIndicatorLabel: "نیشاندەر",
       rtlTestIndicator: "RSI 62.4",
       insufficientData: "داتای بەس نییە"
-    });
+    };
 
+    Object.assign(T, {
+      allCoinsLimit: "ژمارەی شەمعدان بۆ هەر دراو",
+      allCoinsRun: "تاقیکردنەوەی هەموو دراوەکان",
+      allCoinsAbort: "وەستاندن",
+      allCoinsResults: "ئەنجامی تاقیکردنەوەی هەموو دراوەکان",
+      allCoinsTradeList: "لیستی مامەڵەکان",
+      allCoinsExport: "هەناردەکردنی CSV",
+      allCoinsWarning1m: "لە 1m مامەڵە مەکە؛ کرێکان لە زۆرێک لە ئەنجامەکاندا کاریگەریی سەرەکییان هەیە.",
+      allCoinsProgress: "تاقیکردنەوەی دراو",
+      allCoinsCompleted: "تەواو بوو",
+      allCoinsAborted: "تاقیکردنەوەکە وەستێنرا.",
+      allCoinsNotEnough: "داتای بەس نییە (کەمتر لە 30 مامەڵە)",
+      allCoinsPooledCount: "کۆی مامەڵەکانی POOLED",
+      allCoinsCoin: "دراو", allCoinsTrades: "مامەڵەکان", allCoinsWinRate: "ڕێژەی بردن",
+      allCoinsBreakEven: "ڕێژەی بێ‌زیان", allCoinsProfitFactor: "Profit factor",
+      allCoinsExpectancy: "چاوەڕوانی بە هەر مامەڵە", allCoinsDrawdown: "زۆرترین کەمبوونەوە",
+      allCoinsLong: "LONG", allCoinsShort: "SHORT", allCoinsSample: "دۆخی داتا",
+      allCoinsIS: "IS · 70%", allCoinsOOS: "OOS · 30%",
+      allCoinsEntryTime: "کاتی چوونەژوورەوە", allCoinsExitTime: "کاتی دەرچوون",
+      allCoinsDirection: "ئاراستە", allCoinsExitReason: "هۆکاری دەرچوون",
+      allCoinsNetPnl: "قازانج/زیانی پاک", allCoinsRMultiple: "R",
+      allCoinsNoTrades: "هیچ مامەڵەیەک نەدۆزرایەوە"
+      ,allCoinsError: "هەڵەی تاقیکردنەوە",
+      allCoinsCandles: "شەمعدان"
+    });
+    Object.freeze(T);
     function applyTranslations(root = document) {
       root.querySelectorAll("[data-t]").forEach((element) => {
         const translation = T[element.dataset.t];
@@ -767,7 +805,7 @@
     const tradeMargin = 5;
     const feeRate = 0.0005;
     const maxEffectiveLeverage = 10;
-    const maxBacktestCandles = 5000;
+    const maxBacktestCandles = 20000;
     const backtestPageSize = 1000;
     const confidenceRuleWindow = 30;
     const baseConfidenceThreshold = 75;
@@ -3514,6 +3552,41 @@
       };
     }
 
+    function tradeRMultiple(trade) {
+      return Number.isFinite(trade.initialRiskCash) && trade.initialRiskCash > 0
+        ? trade.pnl / trade.initialRiskCash : null;
+    }
+
+    function summarizeAllCoinTrades(trades, startingEquity) {
+      const wins = trades.filter((trade) => trade.pnl > 0);
+      const losses = trades.filter((trade) => trade.pnl < 0);
+      const grossWins = wins.reduce((sum, trade) => sum + trade.pnl, 0);
+      const grossLosses = Math.abs(losses.reduce((sum, trade) => sum + trade.pnl, 0));
+      const averageWin = wins.length ? grossWins / wins.length : null;
+      const averageLoss = losses.length
+        ? losses.reduce((sum, trade) => sum + trade.pnl, 0) / losses.length : null;
+      let equity = startingEquity;
+      let peak = startingEquity;
+      let maxDrawdown = 0;
+      trades.slice().sort((a, b) => a.exitTime - b.exitTime || a.symbol.localeCompare(b.symbol))
+        .forEach((trade) => {
+          equity += trade.pnl;
+          peak = Math.max(peak, equity);
+          if (peak > 0) maxDrawdown = Math.max(maxDrawdown, (peak - equity) / peak);
+        });
+      return {
+        trades: trades.length,
+        winRate: trades.length ? wins.length / trades.length * 100 : null,
+        breakEvenRate: averageWin !== null || averageLoss !== null
+          ? Math.abs(averageLoss || 0) / ((averageWin || 0) + Math.abs(averageLoss || 0)) * 100 : null,
+        profitFactor: grossLosses ? grossWins / grossLosses : wins.length ? Infinity : null,
+        expectancy: trades.length ? trades.reduce((sum, trade) => sum + trade.pnl, 0) / trades.length : null,
+        maxDrawdown,
+        longCount: trades.filter((trade) => trade.direction === "long").length,
+        shortCount: trades.filter((trade) => trade.direction === "short").length
+      };
+    }
+
     function runSelfTests() {
       const failures = [];
       const assertNear = (name, actual, expected, tolerance = 1e-8) => {
@@ -3549,6 +3622,125 @@
           { source: "Feed A", title: "Bitcoin ETF approval granted after regulator review", date: new Date(newsNow - 2 * 60 * 60000).toISOString() },
           { source: "Feed B", title: "BTC ETF approval granted after regulator review", date: new Date(newsNow - 2 * 60 * 60000).toISOString() }
         ]).score, 1.5);
+      const poolingSample = [
+        { symbol: "BTCUSDT", direction: "long", pnl: 100, initialRiskCash: 50, exitTime: 2 },
+        { symbol: "ETHUSDT", direction: "short", pnl: -50, initialRiskCash: 25, exitTime: 3 }
+      ];
+      const pooledSampleStats = summarizeAllCoinTrades(poolingSample, 200);
+      assertNear("All-coins pooling profit factor", pooledSampleStats.profitFactor, 2);
+      assertNear("All-coins pooling break-even win rate", pooledSampleStats.breakEvenRate, 100 / 3);
+      assertNear("All-coins trade R multiple", tradeRMultiple(poolingSample[0]), 2);
+      assertNear("All-coins loss R multiple", tradeRMultiple(poolingSample[1]), -2);
+      assertNear("All-coins break-even rate with wins only", summarizeAllCoinTrades([poolingSample[0]], 200).breakEvenRate, 0);
+      assertNear("All-coins break-even rate with losses only", summarizeAllCoinTrades([poolingSample[1]], 200).breakEvenRate, 100);
+
+      ["confidence", "supportResistance", "riskReward", "higherTimeframe"].forEach((id) => {
+        assertTrue(`${id} gate is not applicable without a candidate`, !isDiagnosticGateApplicable(id, false));
+        assertTrue(`${id} gate applies when a candidate exists`, isDiagnosticGateApplicable(id, true));
+      });
+      assertTrue("Disabled directional gate is not applicable", !isDiagnosticGateApplicable("higherTimeframe", true, false));
+
+      const prefixPeriod = intervalMilliseconds["15m"];
+      const prefixData = Array.from({ length: 500 }, (_, index, rows) => {
+        const close = 100 + index * 0.012 + Math.sin(index / 8) * 1.8;
+        const open = close + Math.cos(index / 6) * 0.1;
+        return {
+          time: Date.UTC(2024, 0, 1) + index * prefixPeriod,
+          open,
+          high: Math.max(open, close) + 0.45,
+          low: Math.min(open, close) - 0.45,
+          close,
+          volume: 100 + (index % 13) * 3
+        };
+      });
+      const prefixHigherSnapshots = buildHigherTimeframeSnapshots(prefixData, "1h");
+      const prefixConfig = {
+        regimeFilter: true,
+        settings: { higherTimeframeFilter: true },
+        modules: defaultAnalysisModules(),
+        capLeverage: true,
+        selectedLeverage: 1
+      };
+      const prefixParameters = { signalThreshold: 75, adxMinimum: 20, stopAtrMultiplier: 1.5 };
+      let prefixRandomState = 0x5eed1234;
+      for (let sample = 0; sample < 20; sample++) {
+        prefixRandomState = (1664525 * prefixRandomState + 1013904223) >>> 0;
+        const index = 199 + (prefixRandomState % 300);
+        const closedAt = prefixData[index].time + prefixPeriod;
+        const backtestResult = analyzeBacktestIndex({
+          data: prefixData, index, symbol: "BTCUSDT", interval: "15m",
+          config: prefixConfig, parameters: prefixParameters,
+          higherSnapshots: prefixHigherSnapshots, higherInterval: "1h", completedTrades: []
+        });
+        const prefix = prefixData.slice(0, index + 1);
+        const directAnalysis = analyze(prefix, {
+          symbol: "BTCUSDT",
+          newsBias: 0,
+          completedTrades: [],
+          regimeFilter: prefixConfig.regimeFilter,
+          higherTimeframeSnapshots: prefixHigherSnapshots,
+          higherTimeframeInterval: "1h",
+          higherTimeframeTrend: getHigherTimeframeTrendAt(prefixHigherSnapshots, "1h", closedAt),
+          higherTimeframeFilter: true,
+          analysisModules: prefixConfig.modules,
+          signalThreshold: prefixParameters.signalThreshold,
+          adxMinimum: prefixParameters.adxMinimum,
+          stopAtrMultiplier: prefixParameters.stopAtrMultiplier,
+          effectiveLeverage: 1,
+          asOfTime: closedAt
+        });
+        const backtestAnalysis = backtestResult.analysis;
+        assertTrue(`Look-ahead prefix fields match at random index ${index}`,
+          directAnalysis.signalDirection === backtestAnalysis.signalDirection &&
+          directAnalysis.confidence === backtestAnalysis.confidence);
+        const plannedDirection = directAnalysis.signalDirection || "long";
+        const directPlan = buildPaperPosition({
+          direction: plannedDirection, symbol: "BTCUSDT", interval: "15m",
+          entryPrice: prefixData[index + 1].open, entryTime: prefixData[index + 1].time,
+          equity: 1000, selectedLeverage: 1, atrValue: directAnalysis.atrValue,
+          analysis: directAnalysis, settings: defaultRiskSettings(),
+          targetMultiple: directAnalysis.targetMultiple, stopAtrMultiplier: 1.5,
+          targetAtrMultiplier: 1.5
+        });
+        const backtestPlan = buildPaperPosition({
+          direction: plannedDirection, symbol: "BTCUSDT", interval: "15m",
+          entryPrice: prefixData[index + 1].open, entryTime: prefixData[index + 1].time,
+          equity: 1000, selectedLeverage: 1, atrValue: backtestAnalysis.atrValue,
+          analysis: backtestAnalysis, settings: defaultRiskSettings(),
+          targetMultiple: backtestAnalysis.targetMultiple, stopAtrMultiplier: 1.5,
+          targetAtrMultiplier: 1.5
+        });
+        assertTrue(`Look-ahead stop and target match at random index ${index}`,
+          Boolean(directPlan && backtestPlan && directPlan.stop === backtestPlan.stop &&
+            directPlan.target === backtestPlan.target));
+        assertTrue(`Higher-timeframe snapshot is not from the future at index ${index}`,
+          !backtestAnalysis.higherTrend.available || backtestAnalysis.higherTrend.closeTime <= closedAt);
+      }
+
+      const breakoutVolumeSignal = { direction: "long", score: 1 };
+      assertTrue("Volume breakout counts once when base signal already matches",
+        !shouldCountModuleSignal(breakoutVolumeSignal, "long"));
+      assertTrue("Volume confirmation remains available without a matching base signal",
+        shouldCountModuleSignal(breakoutVolumeSignal, null));
+      assertNear("Range confidence uses all passed checks", rangeChecksConfidence([true, true, true, true]), 100);
+      assertNear("Range confidence reflects three of four checks", rangeChecksConfidence([true, true, true, false]), 75);
+      assertNear("Range confidence is zero for no checks", rangeChecksConfidence([]), 0);
+      ["exchange hacked", "SEC lawsuit", "ETF decision", "FOMC", "CPI", "delisting", "mass liquidation"]
+        .forEach((headline) => assertTrue(`High-risk headline matches: ${headline}`, highRiskNewsPattern.test(headline)));
+      ["bank", "banks", "hackathon", "second", "security"]
+        .forEach((headline) => assertTrue(`Non-high-risk word does not match: ${headline}`, !highRiskNewsPattern.test(headline)));
+      const windowSample = Array.from({ length: 700 }, (_, index) => ({ time: index }));
+      assertTrue("Backtest analysis uses only the latest 500 candles",
+        backtestAnalysisWindow(windowSample, 699).length === 500 &&
+        backtestAnalysisWindow(windowSample, 699)[0].time === 200 &&
+        backtestAnalysisWindow(windowSample, 699).at(-1).time === 699);
+      assertTrue("Backtest warmup window includes all available prefix candles",
+        backtestAnalysisWindow(windowSample, 100).length === 101);
+      assertNear("Walk-forward ATR target applies to trend trades",
+        targetDistanceForRegime({ regimeType: "trend_up", atrValue: 2, stopDistance: 1, targetMultiple: 2, targetAtrMultiplier: 3 }), 6);
+      assertNear("Ranging target remains at its configured 1R distance",
+        targetDistanceForRegime({ regimeType: "ranging", atrValue: 2, stopDistance: 1, targetMultiple: 1, targetAtrMultiplier: 3 }), 1);
+
       const emaSample = ema([1, 2, 3, 4, 5], 3);
       assertTrue("EMA warmup", emaSample[0] === null && emaSample[1] === null);
       assertNear("EMA seed", emaSample[2], 2);
@@ -4750,6 +4942,7 @@
           exitFee,
           funding,
           pnl,
+          initialRiskCash: position.riskCash,
           reason,
           balanceAfter: startingCash + simulationState.realizedPnl
         };
@@ -5595,6 +5788,191 @@
       };
     }
 
+    let allCoinBacktestResult = null;
+
+    function allCoinMetricValues(stats) {
+      const pct = (value) => value === null ? "—" : `${value.toFixed(2)}%`;
+      const num = (value) => value === null ? "—" : Number.isFinite(value) ? value.toFixed(2) : "∞";
+      return [stats.trades, pct(stats.winRate), pct(stats.breakEvenRate), num(stats.profitFactor),
+        stats.expectancy === null ? "—" : `${formatPrice(stats.expectancy)} USDT`,
+        pct(stats.maxDrawdown * 100), stats.longCount, stats.shortCount];
+    }
+
+    function renderAllCoinBacktest(result) {
+      const overallLabels = [T.allCoinsTrades, T.allCoinsWinRate, T.allCoinsBreakEven,
+        T.allCoinsProfitFactor, T.allCoinsExpectancy, T.allCoinsDrawdown,
+        T.allCoinsLong, T.allCoinsShort];
+      const head = $("backtest-all-head");
+      head.replaceChildren();
+      const headerRow = document.createElement("tr");
+      [T.allCoinsCoin, ...overallLabels, T.allCoinsSample,
+        ...overallLabels.map((label) => `${T.allCoinsIS} · ${label}`),
+        ...overallLabels.map((label) => `${T.allCoinsOOS} · ${label}`)]
+        .forEach((label) => {
+          const th = document.createElement("th");
+          th.textContent = label;
+          headerRow.append(th);
+        });
+      head.append(headerRow);
+      const rows = $("backtest-all-rows");
+      rows.replaceChildren();
+      const entries = result.coins.map((coin) => ({ label: coin.symbol, trades: coin.trades }));
+      entries.push({ label: "POOLED", trades: result.trades });
+      entries.forEach((entry) => {
+        const stats = summarizeAllCoinTrades(entry.trades,
+          startingCash * (entry.label === "POOLED" ? result.coins.length : 1));
+        const row = document.createElement("tr");
+        const coinCell = document.createElement("th");
+        coinCell.scope = "row";
+        coinCell.textContent = entry.label;
+        coinCell.dir = "ltr";
+        coinCell.className = "bidi-ltr";
+        row.append(coinCell);
+        allCoinMetricValues(stats).forEach((value) => {
+          const cell = document.createElement("td");
+          cell.textContent = String(value);
+          cell.dir = "ltr";
+          cell.className = "bidi-ltr";
+          row.append(cell);
+        });
+        const sample = document.createElement("td");
+        sample.textContent = stats.trades < 30 ? T.allCoinsNotEnough : "—";
+        if (stats.trades < 30) sample.className = "yellow";
+        row.append(sample);
+        const isStats = entry.label === "POOLED" ? result.inSampleStats : null;
+        const oosStats = entry.label === "POOLED" ? result.outOfSampleStats : null;
+        [...(isStats ? allCoinMetricValues(isStats) : Array(8).fill("—")),
+          ...(oosStats ? allCoinMetricValues(oosStats) : Array(8).fill("—"))].forEach((value) => {
+          const cell = document.createElement("td");
+          cell.textContent = String(value);
+          cell.dir = "ltr";
+          cell.className = "bidi-ltr";
+          row.append(cell);
+        });
+        if (entry.label === "POOLED") row.className = "pooled-row";
+        rows.append(row);
+      });
+      const total = result.trades.length;
+      $("backtest-all-summary").textContent =
+        `${T.allCoinsPooledCount}: ${total} · ${result.coins.length}/9 ${T.allCoinsCompleted}. ` +
+        `${T.allCoinsIS}: ${result.inSampleStats.trades} ${T.allCoinsTrades}, ` +
+        `${T.allCoinsOOS}: ${result.outOfSampleStats.trades} ${T.allCoinsTrades}.`;
+      const tradeHead = $("backtest-all-trade-head");
+      tradeHead.replaceChildren();
+      const tradeHeader = document.createElement("tr");
+      [T.allCoinsCoin, T.allCoinsEntryTime, T.allCoinsExitTime, T.allCoinsDirection,
+        T.allCoinsExitReason, T.allCoinsNetPnl, T.allCoinsRMultiple].forEach((label) => {
+        const th = document.createElement("th"); th.textContent = label; tradeHeader.append(th);
+      });
+      tradeHead.append(tradeHeader);
+      const tradeRows = $("backtest-all-trades");
+      tradeRows.replaceChildren();
+      result.trades.slice().sort((a, b) => a.entryTime - b.entryTime).forEach((trade) => {
+        const row = document.createElement("tr");
+        const values = [trade.symbol, new Date(trade.entryTime).toISOString(),
+          new Date(trade.exitTime).toISOString(), trade.direction.toUpperCase(), trade.reason,
+          `${formatPrice(trade.pnl)} USDT`, tradeRMultiple(trade) === null ? "—" : tradeRMultiple(trade).toFixed(2)];
+        values.forEach((value, index) => {
+          const cell = document.createElement("td");
+          cell.textContent = String(value);
+          if ([0, 1, 2, 3, 5, 6].includes(index)) { cell.dir = "ltr"; cell.className = "bidi-ltr"; }
+          row.append(cell);
+        });
+        tradeRows.append(row);
+      });
+      if (!total) {
+        const row = document.createElement("tr"); const cell = document.createElement("td");
+        cell.colSpan = 7; cell.textContent = T.allCoinsNoTrades; row.append(cell); tradeRows.append(row);
+      }
+      $("backtest-all-results").hidden = false;
+    }
+
+    function exportAllCoinBacktestCsv() {
+      if (!allCoinBacktestResult) return;
+      const columns = ["coin", "entry_time", "exit_time", "direction", "exit_reason", "net_pnl", "initial_risk_cash", "r_multiple"];
+      const escapeCsv = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+      const lines = [columns.map(escapeCsv).join(","), ...allCoinBacktestResult.trades.map((trade) =>
+        [trade.symbol, new Date(trade.entryTime).toISOString(), new Date(trade.exitTime).toISOString(),
+          trade.direction, trade.reason, trade.pnl, trade.initialRiskCash, tradeRMultiple(trade)]
+          .map(escapeCsv).join(","))];
+      const blob = new Blob(["\uFEFF", lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url; link.download = "all-coins-backtest.csv"; link.click();
+      URL.revokeObjectURL(url);
+    }
+
+    async function executeAllCoinsBacktest() {
+      const status = $("backtest-status");
+      if (intervalSelect.value === "1m") {
+        status.classList.add("error");
+        status.textContent = T.allCoinsWarning1m;
+        return;
+      }
+      if (backtestController) backtestController.abort();
+      const controller = new AbortController();
+      backtestController = controller;
+      const runButton = $("backtest-all-run");
+      const abortButton = $("backtest-all-abort");
+      const otherButtons = ["backtest-run", "backtest-ablation", "backtest-walkforward", "guide-backtest-run"]
+        .map((id) => $(id));
+      runButton.disabled = true;
+      abortButton.hidden = false;
+      otherButtons.forEach((button) => { button.disabled = true; });
+      status.classList.remove("error");
+      $("backtest-all-results").hidden = true;
+      try {
+        const config = getBacktestConfiguration();
+        config.limit = Math.min(maxBacktestCandles, Math.max(1000, Number($("backtest-all-limit").value)));
+        const symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "SUIUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT"];
+        const pooledTrades = [];
+        const inSampleTrades = [];
+        const outOfSampleTrades = [];
+        const coinRows = [];
+        for (let index = 0; index < symbols.length; index++) {
+          if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+          const symbol = symbols[index];
+          status.textContent = `${T.allCoinsProgress} ${index + 1}/9 · ${isolateLtr(symbol)} · ${T.allCoinsCompleted} ${coinRows.length}/9`;
+          const dataset = await loadBacktestDataset(config, controller.signal, symbol);
+          status.textContent = `${T.allCoinsProgress} ${index + 1}/9 · ${isolateLtr(symbol)} · ${dataset.selectedCandles.length} ${T.allCoinsCandles}`;
+          const full = await simulateBacktest(dataset.history, symbol, dataset.interval,
+            dataset.selectedLeverage, config, dataset.startTime, dataset.higherSnapshots,
+            dataset.higherInterval, `${symbol} (${index + 1}/9)`, controller.signal);
+          const splitIndex = Math.max(1, Math.floor(dataset.selectedCandles.length * 0.7));
+          const splitTime = dataset.selectedCandles[splitIndex].time;
+          const inSampleHistory = dataset.history.filter((candle) => candle.time < splitTime);
+          const inSample = await simulateBacktest(inSampleHistory, symbol, dataset.interval,
+            dataset.selectedLeverage, config, dataset.startTime, dataset.higherSnapshots,
+            dataset.higherInterval, `${symbol} IS`, controller.signal);
+          const outOfSample = await simulateBacktest(dataset.history, symbol, dataset.interval,
+            dataset.selectedLeverage, config, splitTime, dataset.higherSnapshots,
+            dataset.higherInterval, `${symbol} OOS`, controller.signal);
+          pooledTrades.push(...full.trades);
+          inSampleTrades.push(...inSample.trades);
+          outOfSampleTrades.push(...outOfSample.trades);
+          coinRows.push({ symbol, trades: full.trades });
+        }
+        allCoinBacktestResult = {
+          coins: coinRows,
+          trades: pooledTrades,
+          inSampleStats: summarizeAllCoinTrades(inSampleTrades, startingCash * symbols.length),
+          outOfSampleStats: summarizeAllCoinTrades(outOfSampleTrades, startingCash * symbols.length)
+        };
+        renderAllCoinBacktest(allCoinBacktestResult);
+        status.textContent = `${T.allCoinsCompleted}: ${T.allCoinsPooledCount} ${pooledTrades.length} · ${symbols.length}/9.`;
+      } catch (error) {
+        if (error.name === "AbortError") status.textContent = T.allCoinsAborted;
+        else { status.classList.add("error"); status.textContent = `${T.allCoinsError}: ${error.message}`; }
+      } finally {
+        if (backtestController === controller) {
+          runButton.disabled = false;
+          abortButton.hidden = true;
+          otherButtons.forEach((button) => { button.disabled = false; });
+          backtestController = null;
+        }
+      }
+    }
+
     async function executeBacktest(ablationMode) {
       const runButton = $("backtest-run");
       const ablationButton = $("backtest-ablation");
@@ -6272,6 +6650,11 @@
       $("live-loss-threshold").textContent = String(settings.maxConsecutiveLosses);
     });
     $("backtest-run").addEventListener("click", runHistoricalBacktest);
+    $("backtest-all-run").addEventListener("click", executeAllCoinsBacktest);
+    $("backtest-all-abort").addEventListener("click", () => {
+      if (backtestController) backtestController.abort();
+    });
+    $("backtest-all-export").addEventListener("click", exportAllCoinBacktestCsv);
     $("backtest-ablation").addEventListener("click", runBacktestAblation);
     $("backtest-walkforward").addEventListener("click", executeWalkForwardValidation);
     $("guide-backtest-run").addEventListener("click", executeGuideBacktests);
