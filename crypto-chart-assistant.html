@@ -171,6 +171,7 @@
     .gate-badge.pass { color: #87f1ce; background: rgba(39,214,161,.14); border: 1px solid rgba(39,214,161,.28); }
     .gate-badge.fail { color: #ffabb7; background: rgba(251,113,133,.14); border: 1px solid rgba(251,113,133,.28); }
     .gate-badge.pending { color: var(--muted); background: rgba(128,148,184,.10); border: 1px solid rgba(128,148,184,.2); }
+    .gate-badge.na { color: #b5c0d4; background: rgba(128,148,184,.08); border: 1px dashed rgba(128,148,184,.28); }
     .loading { color: #9daac0; }
     .leverage-select { min-width: 85px; }
     .position.long { border-color: #256552; background: linear-gradient(145deg, rgba(26,79,63,.24), rgba(12,20,34,.98)); }
@@ -639,6 +640,7 @@
       ناوی نیشاندەرەکان (RSI، MACD، EMA، ATR، ADX) و ئاراستەکان (LONG، SHORT) بە لاتینی دەمێننەوە.
     */
     const T = Object.freeze({
+      notApplicable: "گونجاو نییە",
       appTitle: "یاریدەدەری بازاڕی کریپتۆ",
       description: "یاریدەدەری بازاڕی کریپتۆ بە زمانی کوردیی سۆرانی؛ چارت، هەواڵ و سیمولەیشنی خەیاڵی.",
       subtitle: "نرخی زیندوو، هەواڵی بازاڕ و تاقیکردنەوەی مامەڵە بە پارەی خەیاڵی.",
@@ -2122,6 +2124,11 @@
       { id: "simulatorLock", label: "قوفڵی سیمولەیتەر لەم تابەدایە", liveOnly: true }
     ];
 
+    const directionDependentGateIds = new Set(["confidence", "supportResistance", "riskReward", "higherTimeframe"]);
+    function isDiagnosticGateApplicable(id, hasCandidateDirection, enabled = true) {
+      return Boolean(enabled && (!directionDependentGateIds.has(id) || hasCandidateDirection));
+    }
+
     function getDiagnosticRiskDay(state, timestamp) {
       const fallbackEquity = Math.max(0, startingCash + (state ? state.realizedPnl : 0));
       if (!state || !state.riskState || typeof state.riskState !== "object") {
@@ -2147,7 +2154,7 @@
         diag.rangeSetupDirection ||
         analysis.candidateDirection;
 
-      const effectiveConfidence = isRanging && diag.rangeSetupDirection ? 100 : analysis.confidence;
+      const effectiveConfidence = analysis.confidence;
       const confPass = effectiveConfidence > diag.appliedConfidenceThreshold;
       const confirmPass = isRanging
         ? Boolean(diag.rangeSetupDirection)
@@ -2195,6 +2202,14 @@
       const htfPass = !settings.higherTimeframeFilter ||
         Boolean(analysis.higherTrend.available && evalDirection &&
           analysis.higherTrend.direction === evalDirection);
+      const hasCandidateDirection = Boolean(evalDirection);
+      const confidenceApplicable = isDiagnosticGateApplicable("confidence", hasCandidateDirection);
+      const srApplicable = isDiagnosticGateApplicable("supportResistance", hasCandidateDirection,
+        settings.analysisModules.supportResistance);
+      const rrApplicable = isDiagnosticGateApplicable("riskReward", hasCandidateDirection,
+        settings.analysisModules.riskReward);
+      const htfApplicable = isDiagnosticGateApplicable("higherTimeframe", hasCandidateDirection,
+        settings.higherTimeframeFilter);
       const cooldownPass = !cooldownActive;
       const dailyLossLimitUsd = riskDay.dayStartEquity * settings.dailyLossPercent / 100;
       const dailyPass = !(settings.dailyLossLimit && riskDay.dailyPnl <= -dailyLossLimitUsd);
@@ -2204,14 +2219,14 @@
 
       if (!formatValues) {
         const gates = [
-          { id: "confidence", passed: confPass },
+          { id: "confidence", applicable: confidenceApplicable, passed: confPass },
           { id: "confirmations", passed: confirmPass },
           { id: "adxRegime", passed: regimePass },
           { id: "candleQuality", passed: candleQualityPass },
           { id: "candleSize", passed: candleSizePass },
-          { id: "supportResistance", passed: srPass },
-          { id: "riskReward", passed: rrPass },
-          { id: "higherTimeframe", passed: htfPass },
+          { id: "supportResistance", applicable: srApplicable, passed: srPass },
+          { id: "riskReward", applicable: rrApplicable, passed: rrPass },
+          { id: "higherTimeframe", applicable: htfApplicable, passed: htfPass },
           { id: "cooldown", passed: cooldownPass },
           { id: "dailyLossLimit", passed: dailyPass },
           { id: "consecutiveLossPause", passed: streakPass }
@@ -2325,14 +2340,22 @@
         ? `< ${settings.maxConsecutiveLosses} دۆڕانی بەردەوام` : "ناچالاک (تێدەپەڕێت)";
 
       const gates = [
-        { id: "confidence", passed: confPass, actual: confActual, required: confRequired },
+        { id: "confidence", applicable: confidenceApplicable, passed: confPass,
+          actual: confidenceApplicable ? confActual : T.notApplicable,
+          required: confidenceApplicable ? confRequired : T.notApplicable },
         { id: "confirmations", passed: confirmPass, actual: confirmActual, required: confirmRequired },
         { id: "adxRegime", passed: regimePass, actual: adxRegimeActual, required: adxRegimeRequired },
         { id: "candleQuality", passed: candleQualityPass, actual: candleQualityActual, required: candleQualityRequired },
         { id: "candleSize", passed: candleSizePass, actual: candleSizeActual, required: candleSizeRequired },
-        { id: "supportResistance", passed: srPass, actual: srActual, required: srRequired },
-        { id: "riskReward", passed: rrPass, actual: rrActual, required: rrRequired },
-        { id: "higherTimeframe", passed: htfPass, actual: htfActual, required: htfRequired },
+        { id: "supportResistance", applicable: srApplicable, passed: srPass,
+          actual: srApplicable ? srActual : T.notApplicable,
+          required: srApplicable ? srRequired : T.notApplicable },
+        { id: "riskReward", applicable: rrApplicable, passed: rrPass,
+          actual: rrApplicable ? rrActual : T.notApplicable,
+          required: rrApplicable ? rrRequired : T.notApplicable },
+        { id: "higherTimeframe", applicable: htfApplicable, passed: htfPass,
+          actual: htfApplicable ? htfActual : T.notApplicable,
+          required: htfApplicable ? htfRequired : T.notApplicable },
         { id: "cooldown", passed: cooldownPass, actual: cooldownActual, required: cooldownRequired },
         { id: "dailyLossLimit", passed: dailyPass, actual: dailyActual, required: dailyRequired },
         { id: "consecutiveLossPause", passed: streakPass, actual: streakActual, required: streakRequired }
@@ -3441,6 +3464,12 @@
         if (!condition) failures.push(name);
       };
 
+      ["confidence", "supportResistance", "riskReward", "higherTimeframe"].forEach((id) => {
+        assertTrue(`${id} gate is not applicable without a candidate`, !isDiagnosticGateApplicable(id, false));
+        assertTrue(`${id} gate applies when a candidate exists`, isDiagnosticGateApplicable(id, true));
+      });
+      assertTrue("Disabled directional gate is not applicable", !isDiagnosticGateApplicable("higherTimeframe", true, false));
+
       const breakoutVolumeSignal = { direction: "long", score: 1 };
       assertTrue("Volume breakout counts once when base signal already matches",
         !shouldCountModuleSignal(breakoutVolumeSignal, "long"));
@@ -4284,9 +4313,9 @@
       gateBucketsEl.replaceChildren();
       gateRowsEl.replaceChildren();
       if (gateStats && gateStats.evaluatedCandles > 0) {
-        const total = gateStats.evaluatedCandles;
+        const total = gateStats.candidateCandles;
         const buckets = gateStats.failedCountBuckets;
-        const pct = (count) => `${(count / total * 100).toFixed(1)}%`;
+        const pct = (count) => total > 0 ? `${(count / total * 100).toFixed(1)}%` : T.notApplicable;
         $("backtest-gate-buckets-summary").textContent =
           `هەر شەمعدانێک لە کۆی ${isolateLtr(formatNumber(total))} شەمعدانی هەڵسەنگێنراو بە سەربەخۆیی بۆ هەموو فلتەرەکان پشکنراوە. ` +
           `دابەشبوونی ژمارەی فلتەری شکست‌هێناو لە هەر شەمعدانێکدا: ` +
@@ -4305,7 +4334,7 @@
           .filter((definition) => !definition.liveOnly)
           .map((definition) => ({
             definition,
-            ...(gateStats.gates[definition.id] || { failed: 0, onlyFailure: 0 })
+            ...(gateStats.gates[definition.id] || { failed: 0, onlyFailure: 0, applicable: 0 })
           }))
           .sort((a, b) => (b.onlyFailure - a.onlyFailure) || (b.failed - a.failed));
 
@@ -4315,13 +4344,14 @@
           nameCell.textContent = entry.definition.label;
 
           const failedCell = document.createElement("td");
-          appendLtrValue(failedCell, formatNumber(entry.failed));
+          appendLtrValue(failedCell, entry.applicable > 0 ? formatNumber(entry.failed) : T.notApplicable);
 
           const pctCell = document.createElement("td");
-          appendLtrValue(pctCell, pct(entry.failed));
+          appendLtrValue(pctCell, entry.applicable > 0 ? pct(entry.failed) : T.notApplicable);
 
           const onlyCell = document.createElement("td");
-          appendLtrValue(onlyCell, `${formatNumber(entry.onlyFailure)} (${pct(entry.onlyFailure)})`);
+          appendLtrValue(onlyCell, entry.applicable > 0
+            ? `${formatNumber(entry.onlyFailure)} (${pct(entry.onlyFailure)})` : T.notApplicable);
           if (entry.onlyFailure > 0 && entry.onlyFailure === sortedGates[0].onlyFailure) {
             onlyCell.classList.add("yellow");
           }
@@ -4642,8 +4672,9 @@
         .map((gate) => gate.id);
       const gateFailureStats = {
         evaluatedCandles: 0,
+        candidateCandles: 0,
         failedCountBuckets: { exactly1: 0, exactly2: 0, threeOrMore: 0, zero: 0 },
-        gates: Object.fromEntries(backtestGateIds.map((id) => [id, { failed: 0, onlyFailure: 0 }]))
+        gates: Object.fromEntries(backtestGateIds.map((id) => [id, { failed: 0, onlyFailure: 0, applicable: 0 }]))
       };
 
       const closePosition = (triggerPrice, reason, candle) => {
@@ -4762,19 +4793,28 @@
           formatValues: false
         });
         gateFailureStats.evaluatedCandles++;
-        const failedGates = gateResults.filter((gate) => !gate.passed);
-        failedGates.forEach((gate) => {
-          gateFailureStats.gates[gate.id].failed++;
-        });
-        if (failedGates.length === 0) {
-          gateFailureStats.failedCountBuckets.zero++;
-        } else if (failedGates.length === 1) {
-          gateFailureStats.failedCountBuckets.exactly1++;
-          gateFailureStats.gates[failedGates[0].id].onlyFailure++;
-        } else if (failedGates.length === 2) {
-          gateFailureStats.failedCountBuckets.exactly2++;
-        } else {
-          gateFailureStats.failedCountBuckets.threeOrMore++;
+        const hasCandidateForGateStats = gateResults.some((gate) => gate.id === "confidence" && gate.applicable);
+        if (hasCandidateForGateStats) {
+          gateFailureStats.candidateCandles++;
+          gateResults.filter((gate) => gate.applicable !== false).forEach((gate) => {
+            gateFailureStats.gates[gate.id].applicable++;
+          });
+        }
+        const failedGates = gateResults.filter((gate) => gate.applicable !== false && !gate.passed);
+        if (hasCandidateForGateStats) {
+          failedGates.forEach((gate) => {
+            gateFailureStats.gates[gate.id].failed++;
+          });
+          if (failedGates.length === 0) {
+            gateFailureStats.failedCountBuckets.zero++;
+          } else if (failedGates.length === 1) {
+            gateFailureStats.failedCountBuckets.exactly1++;
+            gateFailureStats.gates[failedGates[0].id].onlyFailure++;
+          } else if (failedGates.length === 2) {
+            gateFailureStats.failedCountBuckets.exactly2++;
+          } else {
+            gateFailureStats.failedCountBuckets.threeOrMore++;
+          }
         }
 
         if (!position && !pending && !closedThisCandle && index < data.length - 1 &&
@@ -5764,6 +5804,7 @@
       allPassedCount: 0,
       evaluatedKeys: new Set(),
       gatePassCounts: Object.fromEntries(diagnosticGateDefinitions.map((gate) => [gate.id, 0])),
+      gateApplicableCounts: Object.fromEntries(diagnosticGateDefinitions.map((gate) => [gate.id, 0])),
       lastEvaluation: null
     };
 
@@ -5823,11 +5864,15 @@
         diagnosticsState.evaluatedKeys.add(key);
         diagnosticsState.evaluatedCount++;
         let allPassed = true;
+        let applicableCount = 0;
         evaluation.gates.forEach((gate) => {
+          if (gate.applicable === false) return;
+          applicableCount++;
+          diagnosticsState.gateApplicableCounts[gate.id]++;
           if (gate.passed) diagnosticsState.gatePassCounts[gate.id]++;
           else allPassed = false;
         });
-        if (allPassed) diagnosticsState.allPassedCount++;
+        if (allPassed && applicableCount > 0) diagnosticsState.allPassedCount++;
       }
       diagnosticsState.lastEvaluation = evaluation;
       renderDiagnosticsPanel();
@@ -5841,7 +5886,8 @@
       if (last) {
         $("diag-last-candle").textContent =
           `${last.symbol} · ${last.interval} · ${formatDateTime(last.candleTime)} → ${formatTime(last.closedAt)}`;
-        const failedGates = last.gates.filter((gate) => !gate.passed);
+        const applicableGates = last.gates.filter((gate) => gate.applicable !== false);
+        const failedGates = applicableGates.filter((gate) => !gate.passed);
         const gateLabelsById = Object.fromEntries(diagnosticGateDefinitions.map((gate) => [gate.id, gate.label]));
         const summary = $("diagnostics-summary");
         summary.classList.remove("green", "red", "yellow");
@@ -5886,6 +5932,9 @@
         if (!result) {
           badge.className = "gate-badge pending";
           badge.textContent = "چاوەڕوانی";
+        } else if (result.applicable === false) {
+          badge.className = "gate-badge na";
+          badge.textContent = T.notApplicable;
         } else if (result.passed) {
           badge.className = "gate-badge pass";
           badge.textContent = "پەسەند";
@@ -5905,8 +5954,13 @@
 
         const countCell = document.createElement("td");
         countCell.className = "gate-count-cell";
-        const pct = totalEval > 0 ? ` (${Math.round(passCount / totalEval * 100)}%)` : "";
-        appendLtrValue(countCell, `${passCount} / ${totalEval}${pct}`);
+        const applicableCount = diagnosticsState.gateApplicableCounts[definition.id] || 0;
+        if (result && result.applicable === false) {
+          appendLtrValue(countCell, T.notApplicable);
+        } else {
+          const pct = applicableCount > 0 ? ` (${Math.round(passCount / applicableCount * 100)}%)` : "";
+          appendLtrValue(countCell, `${passCount} / ${applicableCount}${pct}`);
+        }
 
         row.append(nameCell, statusCell, actualCell, requiredCell, countCell);
         body.append(row);
