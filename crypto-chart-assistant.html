@@ -613,6 +613,8 @@
           <h3 data-t="allCoinsResults"></h3>
           <p id="backtest-all-summary" class="muted"></p>
           <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-head"></thead><tbody id="backtest-all-rows"></tbody></table></div>
+          <h3 data-t="allCoinsBreakdowns"></h3>
+          <div id="backtest-all-breakdowns" class="trade-statistics-grid"></div>
           <h3 data-t="allCoinsTradeList"></h3>
           <button id="backtest-all-export" class="secondary" type="button" data-t="allCoinsExport"></button>
           <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-trade-head"></thead><tbody id="backtest-all-trades"></tbody></table></div>
@@ -710,6 +712,13 @@
       allCoinsBreakEven: "ڕێژەی بێ‌زیان", allCoinsProfitFactor: "Profit factor",
       allCoinsExpectancy: "چاوەڕوانی بە هەر مامەڵە", allCoinsDrawdown: "زۆرترین کەمبوونەوە",
       allCoinsLong: "LONG", allCoinsShort: "SHORT", allCoinsSample: "دۆخی داتا",
+      allCoinsBreakdowns: "وردەکاریی مامەڵەکانی POOLED",
+      allCoinsBreakdownGroup: "گرووپ", allCoinsByRegime: "بەپێی دۆخی بازاڕ",
+      allCoinsByDirection: "بەپێی ئاراستە", allCoinsByCoin: "بەپێی دراو",
+      allCoinsByExitReason: "بەپێی هۆکاری دەرچوون",
+      allCoinsAverageWin: "تێکڕای بردن · USDT",
+      allCoinsAverageLoss: "تێکڕای دۆڕان · USDT",
+      allCoinsPayoffRatio: "ڕێژەی Average win / loss",
       allCoinsIS: "IS · 70%", allCoinsOOS: "OOS · 30%",
       allCoinsEntryTime: "کاتی چوونەژوورەوە", allCoinsExitTime: "کاتی دەرچوون",
       allCoinsDirection: "ئاراستە", allCoinsExitReason: "هۆکاری دەرچوون",
@@ -2048,9 +2057,7 @@
               : "گەڕانەوەی نرخ (pullback) و ڕەتکردنەوەی شەمعدان لە ئاراستەی ڕەوت.";
           }
         } else if (marketRegime.type === "ranging") {
-          if (options.disableRangingTrades) {
-            strategyGateReason = "Ranging trades are disabled for this backtest.";
-          } else if (rangeSetupDirection && candleSizePasses) {
+          if (rangeSetupDirection && candleSizePasses) {
             const rangeChecks = rangeSetupDirection === "long" ? longRangeChecks : shortRangeChecks;
             signalConfidence = rangeChecksConfidence(rangeChecks);
             if (passesConfidenceThreshold(signalConfidence, rangeRequiredConfidence, strategyConfig)) {
@@ -2105,6 +2112,11 @@
       if (newsConflictReason) signalDirection = null;
       const highRiskGateReason = formatHighRiskNewsPause(highRiskPause);
       if (highRiskGateReason) signalDirection = null;
+      if (options.disableRangingTrades && marketRegime.type === "ranging") {
+        signalDirection = null;
+        strategySetupReason = "";
+        strategyGateReason = "Ranging trades are disabled for this backtest.";
+      }
       const directionClass = signalDirection === "long" ? "green"
         : signalDirection === "short" ? "red" : "yellow";
       const signalLabel = signalDirection === "long" ? `ئاماژەی بەهێزی ${isolateLtr("LONG")}`
@@ -2129,6 +2141,7 @@
           if (!candleSizePasses) gateReasons.push(`شەمعدان بە پێی ${isolateLtr("ATR")} زۆر گەورەیە؛ شوێنی داخڵبوون دوای جووڵە مەترسیدارە`);
         }
       } else {
+        if (strategyGateReason) gateReasons.push(strategyGateReason);
         if (!passesConfidenceThreshold(confidence, requiredConfidence, strategyConfig)) {
           gateReasons.push(`هێز دەبێت ${strategyConfig.allowEqualConfidence ? "لە کەمترینەوە" : "زیاتر بێت لە"} ${isolateLtr(`${requiredConfidence}%`)}`);
         }
@@ -2284,6 +2297,7 @@
         meanReversionScore, signalDirection, candidateDirection, confidence: signalConfidence,
         baseConfidence: confidence, requiredConfidence: appliedConfidenceThreshold, targetMultiple,
         marketRegime, regimeFilterEnabled, strategySetupReason,
+        disableRangingTrades: Boolean(options.disableRangingTrades),
         higherTrend, higherTimeframeFilterEnabled,
         highRiskPause,
         analysisModules, moduleScore, strategyConfig,
@@ -3053,8 +3067,12 @@
         typeof analysis.entrySnapshot === "object" && !Array.isArray(analysis.entrySnapshot)
         ? { ...analysis.entrySnapshot, leverage, riskPercent: settings.riskPercent }
         : createTradeEntrySnapshot(analysis, settings, leverage, interval);
+      const regime = typeof analysis.regime === "string" ? analysis.regime
+        : analysis.marketRegime && typeof analysis.marketRegime.type === "string"
+          ? analysis.marketRegime.type : "unknown";
       return {
         direction,
+        regime,
         leverage,
         symbol,
         interval,
@@ -3669,8 +3687,9 @@
       const grossWins = wins.reduce((sum, trade) => sum + trade.pnl, 0);
       const grossLosses = Math.abs(losses.reduce((sum, trade) => sum + trade.pnl, 0));
       const averageWin = wins.length ? grossWins / wins.length : null;
-      const averageLoss = losses.length
-        ? losses.reduce((sum, trade) => sum + trade.pnl, 0) / losses.length : null;
+      const averageLoss = losses.length ? grossLosses / losses.length : null;
+      const payoffRatio = averageLoss !== null
+        ? (averageWin || 0) / averageLoss : averageWin !== null ? Infinity : null;
       let equity = startingEquity;
       let peak = startingEquity;
       let maxDrawdown = 0;
@@ -3684,13 +3703,36 @@
         trades: trades.length,
         winRate: trades.length ? wins.length / trades.length * 100 : null,
         breakEvenRate: averageWin !== null || averageLoss !== null
-          ? Math.abs(averageLoss || 0) / ((averageWin || 0) + Math.abs(averageLoss || 0)) * 100 : null,
+          ? (averageLoss || 0) / ((averageWin || 0) + (averageLoss || 0)) * 100 : null,
+        averageWin,
+        averageLoss,
+        payoffRatio,
         profitFactor: grossLosses ? grossWins / grossLosses : wins.length ? Infinity : null,
         expectancy: trades.length ? trades.reduce((sum, trade) => sum + trade.pnl, 0) / trades.length : null,
         maxDrawdown,
         longCount: trades.filter((trade) => trade.direction === "long").length,
         shortCount: trades.filter((trade) => trade.direction === "short").length
       };
+    }
+
+    function pooledBreakdownKey(trade, dimension) {
+      if (dimension === "regime") return trade.regime || "unknown";
+      if (dimension === "direction") return trade.direction || "unknown";
+      if (dimension === "coin") return trade.symbol || "unknown";
+      return trade.exitReason || trade.reason || "unknown";
+    }
+
+    function pooledBreakdownGroups(trades, dimension) {
+      const groups = new Map();
+      trades.forEach((trade) => {
+        const key = pooledBreakdownKey(trade, dimension);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(trade);
+      });
+      return Array.from(groups, ([label, groupTrades]) => ({
+        label,
+        stats: summarizeAllCoinTrades(groupTrades, 0)
+      })).sort((a, b) => b.stats.trades - a.stats.trades || a.label.localeCompare(b.label));
     }
 
     function runSelfTests() {
@@ -3760,12 +3802,19 @@
         rangeChecksConfidence([true, true, false, true]), 75);
 
       const poolingSample = [
-        { symbol: "BTCUSDT", direction: "long", pnl: 100, initialRiskCash: 50, exitTime: 2 },
-        { symbol: "ETHUSDT", direction: "short", pnl: -50, initialRiskCash: 25, exitTime: 3 }
+        { symbol: "BTCUSDT", direction: "long", regime: "trend_up", reason: "target", pnl: 100, initialRiskCash: 50, exitTime: 2 },
+        { symbol: "ETHUSDT", direction: "short", regime: "ranging", reason: "stop", pnl: -50, initialRiskCash: 25, exitTime: 3 }
       ];
       const pooledSampleStats = summarizeAllCoinTrades(poolingSample, 200);
       assertNear("All-coins pooling profit factor", pooledSampleStats.profitFactor, 2);
       assertNear("All-coins pooling break-even win rate", pooledSampleStats.breakEvenRate, 100 / 3);
+      assertNear("All-coins pooling average win", pooledSampleStats.averageWin, 100);
+      assertNear("All-coins pooling average loss", pooledSampleStats.averageLoss, 50);
+      assertNear("All-coins pooling payoff ratio", pooledSampleStats.payoffRatio, 2);
+      assertTrue("Pooled regime breakdown groups trades by regime",
+        pooledBreakdownGroups(poolingSample, "regime").length === 2);
+      assertTrue("Pooled exit breakdown groups trades by exit reason",
+        pooledBreakdownGroups(poolingSample, "exitReason").length === 2);
       assertNear("All-coins trade R multiple", tradeRMultiple(poolingSample[0]), 2);
       assertNear("All-coins loss R multiple", tradeRMultiple(poolingSample[1]), -2);
       assertNear("All-coins break-even rate with wins only", summarizeAllCoinTrades([poolingSample[0]], 200).breakEvenRate, 0);
@@ -3887,6 +3936,7 @@
         pnl,
         reason,
         exitReason: reason,
+        regime: position.regime || "unknown",
         entrySnapshot: position.entrySnapshot || null
       };
       paperState.trades.unshift(trade);
@@ -5002,6 +5052,7 @@
         recordRiskOutcome(simulationState, config.settings, pnl, exitTime);
         const trade = {
           direction: position.direction,
+          regime: position.regime,
           symbol,
           interval,
           entryTime: position.entryTime,
@@ -5129,6 +5180,7 @@
             !riskEntryBlock(simulationState, config.settings, closedAt)) {
           pending = {
             direction: analysis.signalDirection,
+            regime: analysis.marketRegime.type,
             entryTime: candle.time + period,
             atrValue: analysis.atrValue,
             targetMultiple: analysis.targetMultiple,
@@ -5870,6 +5922,82 @@
         pct(stats.maxDrawdown * 100), stats.longCount, stats.shortCount];
     }
 
+    function renderPooledBreakdowns(trades) {
+      const root = $("backtest-all-breakdowns");
+      root.replaceChildren();
+      const dimensions = [
+        ["regime", T.allCoinsByRegime],
+        ["direction", T.allCoinsByDirection],
+        ["coin", T.allCoinsByCoin],
+        ["exitReason", T.allCoinsByExitReason]
+      ];
+      const labels = [
+        T.allCoinsBreakdownGroup, T.allCoinsTrades, T.allCoinsWinRate,
+        T.allCoinsBreakEven, T.allCoinsAverageWin, T.allCoinsAverageLoss,
+        T.allCoinsPayoffRatio, T.allCoinsProfitFactor, T.allCoinsExpectancy,
+        T.allCoinsSample
+      ];
+      dimensions.forEach(([dimension, title]) => {
+        const section = document.createElement("section");
+        section.className = "trade-statistics-group";
+        const heading = document.createElement("h4");
+        heading.textContent = title;
+        const wrapper = document.createElement("div");
+        wrapper.className = "table-wrap";
+        const table = document.createElement("table");
+        table.className = "trade-table";
+        const thead = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+        labels.forEach((label) => {
+          const cell = document.createElement("th");
+          cell.textContent = label;
+          headerRow.append(cell);
+        });
+        thead.append(headerRow);
+        const body = document.createElement("tbody");
+        const groups = pooledBreakdownGroups(trades, dimension);
+        groups.forEach(({ label, stats }) => {
+          const row = document.createElement("tr");
+          const percent = (value) => value === null ? "—" : `${value.toFixed(2)}%`;
+          const money = (value) => value === null ? "—" : `${formatPrice(value)} USDT`;
+          const ratio = (value) => value === null ? "—"
+            : Number.isFinite(value) ? value.toFixed(2) : "∞";
+          const values = [
+            label, String(stats.trades), percent(stats.winRate), percent(stats.breakEvenRate),
+            money(stats.averageWin), money(stats.averageLoss), ratio(stats.payoffRatio),
+            ratio(stats.profitFactor), money(stats.expectancy),
+            stats.trades < 30 ? T.allCoinsNotEnough : "—"
+          ];
+          values.forEach((value, index) => {
+            const cell = document.createElement(index === 0 ? "th" : "td");
+            if (index === 0) cell.scope = "row";
+            cell.textContent = value;
+            if (index > 0 && index < values.length - 1) {
+              cell.dir = "ltr";
+              cell.className = "bidi-ltr";
+            }
+            if (index === values.length - 1 && stats.trades < 30) {
+              cell.className = "yellow";
+            }
+            row.append(cell);
+          });
+          body.append(row);
+        });
+        if (!groups.length) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = labels.length;
+          cell.textContent = T.allCoinsNoTrades;
+          row.append(cell);
+          body.append(row);
+        }
+        table.append(thead, body);
+        wrapper.append(table);
+        section.append(heading, wrapper);
+        root.append(section);
+      });
+    }
+
     function renderAllCoinBacktest(result) {
       const overallLabels = [T.allCoinsTrades, T.allCoinsWinRate, T.allCoinsBreakEven,
         T.allCoinsProfitFactor, T.allCoinsExpectancy, T.allCoinsDrawdown,
@@ -5928,7 +6056,11 @@
       $("backtest-all-summary").textContent =
         `${T.allCoinsPooledCount}: ${total} · ${result.coins.length}/9 ${T.allCoinsCompleted}. ` +
         `${T.allCoinsIS}: ${result.inSampleStats.trades} ${T.allCoinsTrades}, ` +
-        `${T.allCoinsOOS}: ${result.outOfSampleStats.trades} ${T.allCoinsTrades}.`;
+        `${T.allCoinsOOS}: ${result.outOfSampleStats.trades} ${T.allCoinsTrades}. ` +
+        `${result.config.disableRangingTrades ? "Trend-only" : "All regimes"} · ` +
+        `${result.config.strategyConfig.allowThreeOfFourRangeSetup ? "3/4 range" : "4/4 range"} · ` +
+        `confidence ${result.config.strategyConfig.allowEqualConfidence ? ">=" : ">"}.`;
+      renderPooledBreakdowns(result.trades);
       const tradeHead = $("backtest-all-trade-head");
       tradeHead.replaceChildren();
       const tradeHeader = document.createElement("tr");
@@ -6027,6 +6159,10 @@
         allCoinBacktestResult = {
           coins: coinRows,
           trades: pooledTrades,
+          config: {
+            strategyConfig: config.strategyConfig,
+            disableRangingTrades: config.disableRangingTrades
+          },
           inSampleStats: summarizeAllCoinTrades(inSampleTrades, startingCash * symbols.length),
           outOfSampleStats: summarizeAllCoinTrades(outOfSampleTrades, startingCash * symbols.length)
         };
