@@ -1412,6 +1412,10 @@
       return Boolean(module.direction && module.score && module.direction !== alreadyCountedDirection);
     }
 
+    function rangeChecksConfidence(checks) {
+      return checks.length ? Math.round(checks.filter(Boolean).length / checks.length * 100) : 0;
+    }
+
     function analyzeVolumeBreakout(latest, priorHigh, priorLow, volumeRatio, enabled) {
       const priceBreakoutDirection = latest.close > priorHigh ? "long"
         : latest.close < priorLow ? "short" : null;
@@ -1870,7 +1874,8 @@
           }
         } else if (marketRegime.type === "ranging") {
           if (rangeSetupDirection && candleSizePasses) {
-            signalConfidence = 100;
+            const rangeChecks = rangeSetupDirection === "long" ? longRangeChecks : shortRangeChecks;
+            signalConfidence = rangeChecksConfidence(rangeChecks);
             if (signalConfidence > rangeRequiredConfidence) {
               signalDirection = rangeSetupDirection;
               targetMultiple = 1;
@@ -3433,6 +3438,9 @@
         !shouldCountModuleSignal(breakoutVolumeSignal, "long"));
       assertTrue("Volume confirmation remains available without a matching base signal",
         shouldCountModuleSignal(breakoutVolumeSignal, null));
+      assertNear("Range confidence uses all passed checks", rangeChecksConfidence([true, true, true, true]), 100);
+      assertNear("Range confidence reflects three of four checks", rangeChecksConfidence([true, true, true, false]), 75);
+      assertNear("Range confidence is zero for no checks", rangeChecksConfidence([]), 0);
 
       const emaSample = ema([1, 2, 3, 4, 5], 3);
       assertTrue("EMA warmup", emaSample[0] === null && emaSample[1] === null);
