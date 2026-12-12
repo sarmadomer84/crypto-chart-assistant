@@ -12,3 +12,5 @@ The GitHub Actions workflow deploys `crypto-chart-assistant.html` as the site's 
 - Paper-trade fees are simulated at 0.05% on entry and 0.05% on exit.
 - Prices use public Binance market data; headlines come from public RSS feeds.
 - Signal ratings are heuristic, not win probabilities or guarantees.
+- Directional news contributes one weighted vote at the default setting, with an adjustable weight; news alone cannot create a trade. Strong opposing news and high-risk headlines can still block entries.
+- Range entries now need at least 3 of 4 setup checks, including a directionally confirming rejection candle. The 60% win-rate goal is not guaranteed; historical backtests do not include archived news and cannot validate the combined chart-and-news strategy.
