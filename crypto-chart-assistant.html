@@ -3470,6 +3470,83 @@
       });
       assertTrue("Disabled directional gate is not applicable", !isDiagnosticGateApplicable("higherTimeframe", true, false));
 
+      const prefixPeriod = intervalMilliseconds["15m"];
+      const prefixData = Array.from({ length: 500 }, (_, index, rows) => {
+        const close = 100 + index * 0.012 + Math.sin(index / 8) * 1.8;
+        const open = close + Math.cos(index / 6) * 0.1;
+        return {
+          time: Date.UTC(2024, 0, 1) + index * prefixPeriod,
+          open,
+          high: Math.max(open, close) + 0.45,
+          low: Math.min(open, close) - 0.45,
+          close,
+          volume: 100 + (index % 13) * 3
+        };
+      });
+      const prefixHigherSnapshots = buildHigherTimeframeSnapshots(prefixData, "1h");
+      const prefixConfig = {
+        regimeFilter: true,
+        settings: { higherTimeframeFilter: true },
+        modules: defaultAnalysisModules(),
+        capLeverage: true,
+        selectedLeverage: 1
+      };
+      const prefixParameters = { signalThreshold: 75, adxMinimum: 20, stopAtrMultiplier: 1.5 };
+      let prefixRandomState = 0x5eed1234;
+      for (let sample = 0; sample < 20; sample++) {
+        prefixRandomState = (1664525 * prefixRandomState + 1013904223) >>> 0;
+        const index = 199 + (prefixRandomState % 300);
+        const closedAt = prefixData[index].time + prefixPeriod;
+        const backtestResult = analyzeBacktestIndex({
+          data: prefixData, index, symbol: "BTCUSDT", interval: "15m",
+          config: prefixConfig, parameters: prefixParameters,
+          higherSnapshots: prefixHigherSnapshots, higherInterval: "1h", completedTrades: []
+        });
+        const prefix = prefixData.slice(0, index + 1);
+        const directAnalysis = analyze(prefix, {
+          symbol: "BTCUSDT",
+          newsBias: 0,
+          completedTrades: [],
+          regimeFilter: prefixConfig.regimeFilter,
+          higherTimeframeSnapshots: prefixHigherSnapshots,
+          higherTimeframeInterval: "1h",
+          higherTimeframeTrend: getHigherTimeframeTrendAt(prefixHigherSnapshots, "1h", closedAt),
+          higherTimeframeFilter: true,
+          analysisModules: prefixConfig.modules,
+          signalThreshold: prefixParameters.signalThreshold,
+          adxMinimum: prefixParameters.adxMinimum,
+          stopAtrMultiplier: prefixParameters.stopAtrMultiplier,
+          effectiveLeverage: 1,
+          asOfTime: closedAt
+        });
+        const backtestAnalysis = backtestResult.analysis;
+        assertTrue(`Look-ahead prefix fields match at random index ${index}`,
+          directAnalysis.signalDirection === backtestAnalysis.signalDirection &&
+          directAnalysis.confidence === backtestAnalysis.confidence);
+        const plannedDirection = directAnalysis.signalDirection || "long";
+        const directPlan = buildPaperPosition({
+          direction: plannedDirection, symbol: "BTCUSDT", interval: "15m",
+          entryPrice: prefixData[index + 1].open, entryTime: prefixData[index + 1].time,
+          equity: 1000, selectedLeverage: 1, atrValue: directAnalysis.atrValue,
+          analysis: directAnalysis, settings: defaultRiskSettings(),
+          targetMultiple: directAnalysis.targetMultiple, stopAtrMultiplier: 1.5,
+          targetAtrMultiplier: 1.5
+        });
+        const backtestPlan = buildPaperPosition({
+          direction: plannedDirection, symbol: "BTCUSDT", interval: "15m",
+          entryPrice: prefixData[index + 1].open, entryTime: prefixData[index + 1].time,
+          equity: 1000, selectedLeverage: 1, atrValue: backtestAnalysis.atrValue,
+          analysis: backtestAnalysis, settings: defaultRiskSettings(),
+          targetMultiple: backtestAnalysis.targetMultiple, stopAtrMultiplier: 1.5,
+          targetAtrMultiplier: 1.5
+        });
+        assertTrue(`Look-ahead stop and target match at random index ${index}`,
+          Boolean(directPlan && backtestPlan && directPlan.stop === backtestPlan.stop &&
+            directPlan.target === backtestPlan.target));
+        assertTrue(`Higher-timeframe snapshot is not from the future at index ${index}`,
+          !backtestAnalysis.higherTrend.available || backtestAnalysis.higherTrend.closeTime <= closedAt);
+      }
+
       const breakoutVolumeSignal = { direction: "long", score: 1 };
       assertTrue("Volume breakout counts once when base signal already matches",
         !shouldCountModuleSignal(breakoutVolumeSignal, "long"));
@@ -4647,6 +4724,30 @@
       return data.slice(Math.max(0, index - 499), index + 1);
     }
 
+    function analyzeBacktestIndex({ data, index, symbol, interval, config, parameters = {},
+      higherSnapshots = [], higherInterval = "", completedTrades = [] }) {
+      const candle = data[index];
+      const closedAt = candle.time + intervalMilliseconds[interval];
+      const analysis = analyze(backtestAnalysisWindow(data, index), {
+        symbol,
+        newsBias: 0,
+        completedTrades,
+        regimeFilter: config.regimeFilter,
+        higherTimeframeSnapshots: higherSnapshots,
+        higherTimeframeInterval: higherInterval,
+        higherTimeframeTrend: getHigherTimeframeTrendAt(higherSnapshots, higherInterval, closedAt),
+        higherTimeframeFilter: config.settings.higherTimeframeFilter,
+        analysisModules: config.modules,
+        signalThreshold: parameters.signalThreshold,
+        adxMinimum: parameters.adxMinimum,
+        stopAtrMultiplier: parameters.stopAtrMultiplier,
+        effectiveLeverage: config.capLeverage
+          ? Math.min(config.selectedLeverage || 1, maxEffectiveLeverage) : (config.selectedLeverage || 1),
+        asOfTime: closedAt
+      });
+      return { analysis, closedAt };
+    }
+
     async function simulateBacktest(data, symbol, interval, selectedLeverage, config, startTime,
       higherSnapshots = [], higherInterval = "", progressLabel = "", signal = null) {
       const period = intervalMilliseconds[interval];
@@ -4710,23 +4811,9 @@
 
       for (let index = Math.max(199, firstSelectedIndex); index < data.length; index++) {
         const candle = data[index];
-        const closedAt = candle.time + period;
-        const analysis = analyze(backtestAnalysisWindow(data, index), {
-          symbol,
-          newsBias: 0,
-          completedTrades: trades,
-          regimeFilter: config.regimeFilter,
-          higherTimeframeSnapshots: higherSnapshots,
-          higherTimeframeInterval: higherInterval,
-          higherTimeframeTrend: getHigherTimeframeTrendAt(higherSnapshots, higherInterval, closedAt),
-          higherTimeframeFilter: config.settings.higherTimeframeFilter,
-          analysisModules: config.modules,
-          signalThreshold: parameters.signalThreshold,
-          adxMinimum: parameters.adxMinimum,
-          stopAtrMultiplier: parameters.stopAtrMultiplier,
-          effectiveLeverage: config.capLeverage
-            ? Math.min(selectedLeverage, maxEffectiveLeverage) : selectedLeverage,
-          asOfTime: closedAt
+        const { analysis, closedAt } = analyzeBacktestIndex({
+          data, index, symbol, interval, config: { ...config, selectedLeverage }, parameters,
+          higherSnapshots, higherInterval, completedTrades: trades
         });
         updateRiskDay(simulationState, candle.time);
         let closedThisCandle = false;
