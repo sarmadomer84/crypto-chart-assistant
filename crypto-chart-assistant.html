@@ -1408,6 +1408,10 @@
       };
     }
 
+    function shouldCountModuleSignal(module, alreadyCountedDirection = null) {
+      return Boolean(module.direction && module.score && module.direction !== alreadyCountedDirection);
+    }
+
     function analyzeVolumeBreakout(latest, priorHigh, priorLow, volumeRatio, enabled) {
       const priceBreakoutDirection = latest.close > priorHigh ? "long"
         : latest.close < priorLow ? "short" : null;
@@ -1755,8 +1759,8 @@
       const addSignal = (direction, weight, name) => {
         if (direction) technicalSignals.push({ direction, weight, name });
       };
-      const addModuleSignal = (module, name) => {
-        if (module.direction && module.score) {
+      const addModuleSignal = (module, name, alreadyCountedDirection = null) => {
+        if (shouldCountModuleSignal(module, alreadyCountedDirection)) {
           addSignal(module.direction, Math.abs(module.score), name);
         }
       };
@@ -1772,7 +1776,7 @@
       addModuleSignal(supportResistance, "Support/resistance");
       addModuleSignal(divergence, "RSI/MACD divergence");
       addModuleSignal(patterns, "Candlestick pattern");
-      addModuleSignal(volumeModule, "Volume confirmation");
+      addModuleSignal(volumeModule, "Volume confirmation", breakoutDirection);
 
       const baseTechnicalScore = technicalSignals.reduce((score, item) =>
         score + (item.direction === "long" ? item.weight : -item.weight), 0);
@@ -3423,6 +3427,12 @@
         console.assert(Boolean(condition), `[self-test] ${name}`);
         if (!condition) failures.push(name);
       };
+
+      const breakoutVolumeSignal = { direction: "long", score: 1 };
+      assertTrue("Volume breakout counts once when base signal already matches",
+        !shouldCountModuleSignal(breakoutVolumeSignal, "long"));
+      assertTrue("Volume confirmation remains available without a matching base signal",
+        shouldCountModuleSignal(breakoutVolumeSignal, null));
 
       const emaSample = ema([1, 2, 3, 4, 5], 3);
       assertTrue("EMA warmup", emaSample[0] === null && emaSample[1] === null);
