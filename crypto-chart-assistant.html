@@ -2784,6 +2784,13 @@
       };
     }
 
+    function targetDistanceForRegime({ regimeType, atrValue, stopDistance, targetMultiple, targetAtrMultiplier }) {
+      const isTrend = regimeType === "trend_up" || regimeType === "trend_down";
+      return isTrend && Number.isFinite(targetAtrMultiplier) && targetAtrMultiplier > 0 &&
+        Number.isFinite(atrValue) && atrValue > 0
+        ? atrValue * targetAtrMultiplier : stopDistance * targetMultiple;
+    }
+
     function buildPaperPosition({ direction, symbol, interval, entryPrice, entryTime, equity,
       selectedLeverage, atrValue, analysis, settings, capLeverage = true, slippageRate = 0,
       targetMultiple = 2, stopAtrMultiplier = null, targetAtrMultiplier = null }) {
@@ -2800,9 +2807,10 @@
       const stopDistance = Math.min(entryPrice * volatilityStop,
         entryPrice * liquidationDistance * 0.8);
       const stop = entryPrice + (isLong ? -stopDistance : stopDistance);
-      const targetDistance = Number.isFinite(targetAtrMultiplier) && targetAtrMultiplier > 0 &&
-        Number.isFinite(atrValue) && atrValue > 0
-        ? atrValue * targetAtrMultiplier : stopDistance * targetMultiple;
+      const targetDistance = targetDistanceForRegime({
+        regimeType: analysis.marketRegime && analysis.marketRegime.type,
+        atrValue, stopDistance, targetMultiple, targetAtrMultiplier
+      });
       const target = entryPrice + (isLong ? targetDistance : -targetDistance);
       const riskPerUnit = stopDistance +
         entryPrice * (feeRate + slippageRate) + stop * (feeRate + slippageRate);
@@ -3452,6 +3460,10 @@
         backtestAnalysisWindow(windowSample, 699).at(-1).time === 699);
       assertTrue("Backtest warmup window includes all available prefix candles",
         backtestAnalysisWindow(windowSample, 100).length === 101);
+      assertNear("Walk-forward ATR target applies to trend trades",
+        targetDistanceForRegime({ regimeType: "trend_up", atrValue: 2, stopDistance: 1, targetMultiple: 2, targetAtrMultiplier: 3 }), 6);
+      assertNear("Ranging target remains at its configured 1R distance",
+        targetDistanceForRegime({ regimeType: "ranging", atrValue: 2, stopDistance: 1, targetMultiple: 1, targetAtrMultiplier: 3 }), 1);
 
       const emaSample = ema([1, 2, 3, 4, 5], 3);
       assertTrue("EMA warmup", emaSample[0] === null && emaSample[1] === null);
