@@ -1487,7 +1487,7 @@
     const marketNewsPattern = /\b(crypto market|cryptocurrency market|digital assets|federal reserve|fomc|inflation|interest rates?|regulation|regulatory|sec|etf|liquidity|risk-on|risk-off|macro|cpi|treasury|fed)\b/i;
     const positiveNewsPattern = /\b(approval|approved|adoption|surge|rally|rallies|gain|gains|rise|rises|launch|growth|partnership|record high|inflows?)\b/i;
     const negativeNewsPattern = /\b(hack|exploit|crash|decline|drop|drops|lawsuit|ban|investigation|liquidation|fraud|loss|fall|falls|below|sink|sinks|battered|collapse|stolen|selloff|bankruptcy|outflows?)\b/i;
-    const highRiskNewsPattern = /\b(hack\w*|exploit\w*|sec|etf\s+decision|liquidat\w*|delist\w*|fomc|cpi|ban\w*)\b/i;
+    const highRiskNewsPattern = /\b(?:hack(?:ed)?|exploit(?:ed)?|sec\s+(?:action|lawsuit|charges?|sues?|investigation)|etf\s+decision|liquidation|delisting|fomc|cpi|ban)\b/i;
     const highRiskNewsWindowMs = 30 * 60 * 1000;
 
     function getHighRiskNewsPause(now = Date.now()) {
@@ -3441,6 +3441,10 @@
       assertNear("Range confidence uses all passed checks", rangeChecksConfidence([true, true, true, true]), 100);
       assertNear("Range confidence reflects three of four checks", rangeChecksConfidence([true, true, true, false]), 75);
       assertNear("Range confidence is zero for no checks", rangeChecksConfidence([]), 0);
+      ["exchange hacked", "SEC lawsuit", "ETF decision", "FOMC", "CPI", "delisting", "mass liquidation"]
+        .forEach((headline) => assertTrue(`High-risk headline matches: ${headline}`, highRiskNewsPattern.test(headline)));
+      ["bank", "banks", "hackathon", "second", "security"]
+        .forEach((headline) => assertTrue(`Non-high-risk word does not match: ${headline}`, !highRiskNewsPattern.test(headline)));
 
       const emaSample = ema([1, 2, 3, 4, 5], 3);
       assertTrue("EMA warmup", emaSample[0] === null && emaSample[1] === null);
