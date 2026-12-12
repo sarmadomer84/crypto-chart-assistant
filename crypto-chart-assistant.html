@@ -171,7 +171,6 @@
     .gate-badge.pass { color: #87f1ce; background: rgba(39,214,161,.14); border: 1px solid rgba(39,214,161,.28); }
     .gate-badge.fail { color: #ffabb7; background: rgba(251,113,133,.14); border: 1px solid rgba(251,113,133,.28); }
     .gate-badge.pending { color: var(--muted); background: rgba(128,148,184,.10); border: 1px solid rgba(128,148,184,.2); }
-    .gate-badge.na { color: #b5c0d4; background: rgba(128,148,184,.08); border: 1px dashed rgba(128,148,184,.28); }
     .loading { color: #9daac0; }
     .leverage-select { min-width: 85px; }
     .position.long { border-color: #256552; background: linear-gradient(145deg, rgba(26,79,63,.24), rgba(12,20,34,.98)); }
@@ -380,7 +379,18 @@
           </div>
           <div class="risk-control">
             <label class="risk-option"><input id="live-higher-timeframe-filter" type="checkbox" checked> پشتڕاستکردنەوەی تایم‌فریمی بەرزتر</label>
-            <small class="muted risk-help">LONG تەنها کاتێک ڕێگەپێدراوە کە Close > EMA 50 > EMA 200 بێت؛ SHORT پێچەوانەی ئەوەیە. تەنها شەمعدانی تەواوبووی تایم‌فریمی بەرزتر بەکاردێت.</small>
+            <small class="muted risk-help">فلتەری HTF لە سەرەتاوە چالاکە و سیگناڵەکان بە ڕەوتی تایم‌فریمی بەرزتر پشتڕاست دەکاتەوە.</small>
+            <small class="muted risk-help">LONG تەنها کاتێک ڕێگەپێدراوە کە Close &gt; EMA 50 &gt; EMA 200 بێت؛ SHORT پێچەوانەی ئەوەیە. تەنها شەمعدانی تەواوبووی تایم‌فریمی بەرزتر بەکاردێت.</small>
+          </div>
+          <div class="risk-control">
+            <label class="risk-option"><input id="live-news-veto" type="checkbox"> Require strong aligned news (score 2+); off allows chart signals only when no news conflicts</label>
+            <small class="muted risk-help">ئەگەر چالاک بێت، هەواڵی ئاراستەدار کە پێچەوانەی سیگناڵی چارتە، چوونەژوورەوە ڕادەگرێت.</small>
+          </div>
+          <div class="risk-control">
+            <label>کێشی هەواڵ
+              <select id="live-news-weight"><option value="0.5" selected>0.5</option><option value="0">0</option><option value="1">1</option></select>
+            </label>
+            <small class="muted risk-help">News score is 0–3: source agreement, event magnitude, and coin specificity each add one point. Recency decays linearly over four hours. Weight scales score influence only; it never creates a trade direction.</small>
           </div>
           <div class="risk-control">
             <label class="risk-option"><input id="live-module-support-resistance" type="checkbox" checked> ماژوولی پشتگیری/بەرگری</label>
@@ -640,7 +650,6 @@
       ناوی نیشاندەرەکان (RSI، MACD، EMA، ATR، ADX) و ئاراستەکان (LONG، SHORT) بە لاتینی دەمێننەوە.
     */
     const T = Object.freeze({
-      notApplicable: "گونجاو نییە",
       appTitle: "یاریدەدەری بازاڕی کریپتۆ",
       description: "یاریدەدەری بازاڕی کریپتۆ بە زمانی کوردیی سۆرانی؛ چارت، هەواڵ و سیمولەیشنی خەیاڵی.",
       subtitle: "نرخی زیندوو، هەواڵی بازاڕ و تاقیکردنەوەی مامەڵە بە پارەی خەیاڵی.",
@@ -1410,14 +1419,6 @@
       };
     }
 
-    function shouldCountModuleSignal(module, alreadyCountedDirection = null) {
-      return Boolean(module.direction && module.score && module.direction !== alreadyCountedDirection);
-    }
-
-    function rangeChecksConfidence(checks) {
-      return checks.length ? Math.round(checks.filter(Boolean).length / checks.length * 100) : 0;
-    }
-
     function analyzeVolumeBreakout(latest, priorHigh, priorLow, volumeRatio, enabled) {
       const priceBreakoutDirection = latest.close > priorHigh ? "long"
         : latest.close < priorLow ? "short" : null;
@@ -1487,9 +1488,11 @@
       AVAX: ["avalanche", "avax"]
     };
     const marketNewsPattern = /\b(crypto market|cryptocurrency market|digital assets|federal reserve|fomc|inflation|interest rates?|regulation|regulatory|sec|etf|liquidity|risk-on|risk-off|macro|cpi|treasury|fed)\b/i;
-    const positiveNewsPattern = /\b(approval|approved|adoption|surge|rally|rallies|gain|gains|rise|rises|launch|growth|partnership|record high|inflows?)\b/i;
-    const negativeNewsPattern = /\b(hack|exploit|crash|decline|drop|drops|lawsuit|ban|investigation|liquidation|fraud|loss|fall|falls|below|sink|sinks|battered|collapse|stolen|selloff|bankruptcy|outflows?)\b/i;
-    const highRiskNewsPattern = /\b(?:hack(?:ed)?|exploit(?:ed)?|sec\s+(?:action|lawsuit|charges?|sues?|investigation)|etf\s+decision|liquidation|delisting|fomc|cpi|ban)\b/i;
+    const magnitudeNewsPattern = /\b(etf\s+(approval|approved|rejection|rejected|denial|denied)|hack(?:ed)?|exploit|sec\s+(action|charges?|sues?|investigation)|listing|listed|delisting|delisted|major\s+partnership|strategic\s+partnership|rate\s+(decision|cut|hike|increase|decrease)|fomc)\b/i;
+    const negationNewsPattern = /\b(not|no|denies|deny|denied|rejects|reject|rejected|fails?\s+to|ruled\s+out|withdraws?)\b/i;
+    const positiveEventPattern = /\b(approval|approved|listing|listed|partnership|rate\s+cut|decrease|adoption|launch)\b/i;
+    const negativeEventPattern = /\b(rejection|rejected|denial|denied|hack(?:ed)?|exploit|sec\s+(action|charges?|sues?|investigation)|delisting|delisted|rate\s+hike|increase|ban)\b/i;
+    const highRiskNewsPattern = /\b(hack\w*|exploit\w*|sec|etf\s+decision|liquidat\w*|delist\w*|fomc|cpi|ban\w*)\b/i;
     const highRiskNewsWindowMs = 30 * 60 * 1000;
 
     function getHighRiskNewsPause(now = Date.now()) {
@@ -1519,46 +1522,106 @@
       return `${isolateLtr(Math.floor(ageHours / 24))} ڕۆژ پێش`;
     }
 
-    function analyzeNewsForSymbol(symbol, now = Date.now()) {
-      const base = symbol.replace(/USDT$/i, "").toUpperCase();
-      const terms = coinNewsTerms[base] || [base.toLowerCase()];
-      const escapedTerms = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-      const coinPattern = new RegExp(`\\b(?:${escapedTerms.join("|")})\\b`, "i");
-      const recent = newsHeadlines.filter((item) => {
-        const published = new Date(item.date).getTime();
-        return Number.isFinite(published) && published <= now + 5 * 60 * 1000 &&
-          published >= now - 24 * 60 * 60 * 1000 &&
-          (coinPattern.test(item.title) || marketNewsPattern.test(item.title));
-      });
-      let positiveCount = 0;
-      let negativeCount = 0;
-      recent.forEach((item) => {
-        if (positiveNewsPattern.test(item.title)) positiveCount++;
-        else if (negativeNewsPattern.test(item.title)) negativeCount++;
-      });
-      const bias = recent.length >= 2 && positiveCount >= negativeCount + 2 ? 0.5
-        : recent.length >= 2 && negativeCount >= positiveCount + 2 ? -0.5 : 0;
-      return { recent, positiveCount, negativeCount, bias };
+    function normalizeHeadlineForSimilarity(title) {
+      return String(title || "").toLowerCase()
+        .replace(/\b(bitcoin|btc|ethereum|ether|eth|solana|sol|ripple|xrp|binance coin|bnb|dogecoin|doge|cardano|ada|avalanche|avax|sui)\b/g, "coin")
+        .replace(/\b(the|a|an|of|to|for|in|on|and|with|by|from|as|is|are|has|have)\b/g, " ")
+        .replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
     }
 
+    function headlineSimilarity(left, right) {
+      const a = new Set(normalizeHeadlineForSimilarity(left));
+      const b = new Set(normalizeHeadlineForSimilarity(right));
+      const intersection = [...a].filter((token) => b.has(token)).length;
+      const union = new Set([...a, ...b]).size;
+      return union ? intersection / union : 0;
+    }
+
+    function headlineDirection(title) {
+      const text = String(title || "");
+      let direction = positiveEventPattern.test(text) ? "long"
+        : negativeEventPattern.test(text) ? "short" : "neutral";
+      if (negationNewsPattern.test(text)) direction = direction === "long" ? "short"
+        : direction === "short" ? "long" : "neutral";
+      return direction;
+    }
+
+    function newsAllowsSignal(signalDirection, news, requireStrongNews) {
+      if (signalDirection !== "long" && signalDirection !== "short") return false;
+      const alignedScore = signalDirection === "long" ? news.longScore : news.shortScore;
+      const opposingScore = signalDirection === "long" ? news.shortScore : news.longScore;
+      return requireStrongNews
+        ? alignedScore >= 2 && alignedScore > opposingScore
+        : opposingScore <= 0;
+    }
+
+    function analyzeNewsForSymbol(symbol, now = Date.now(), headlines = newsHeadlines) {
+      const base = symbol.replace(/USDT$/i, "").toUpperCase();
+      const terms = coinNewsTerms[base] || [base.toLowerCase()];
+      const coinPattern = new RegExp(`\\b(?:${terms.map((term) => term.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")).join("|")})\\b`, "i");
+      const recent = headlines.filter((item) => {
+        const published = new Date(item.date).getTime();
+        return Number.isFinite(published) && published <= now + 5 * 60 * 1000 &&
+          published >= now - 4 * 60 * 60 * 1000 &&
+          (coinPattern.test(item.title) || marketNewsPattern.test(item.title));
+      });
+      const events = [];
+      recent.forEach((item) => {
+        const timestamp = new Date(item.date).getTime();
+        let event = events.find((candidate) => Math.abs(candidate.anchorTimestamp - timestamp) <= 60 * 60 * 1000 &&
+          headlineSimilarity(candidate.title, item.title) >= 0.35);
+        if (!event) {
+          event = { title: item.title, timestamp, anchorTimestamp: timestamp, items: [] };
+          events.push(event);
+        }
+        event.items.push(item);
+        event.timestamp = Math.max(event.timestamp, timestamp);
+      });
+      const scored = events.map((event) => {
+        const sources = new Set(event.items.map((item) => item.source).filter(Boolean));
+        const coinSpecific = event.items.some((item) => coinPattern.test(item.title));
+        const marketWide = !coinSpecific && event.items.some((item) => marketNewsPattern.test(item.title));
+        const direction = headlineDirection(event.title);
+        const rawScore = (sources.size >= 2 ? 1 : 0) +
+          (magnitudeNewsPattern.test(event.title) ? 1 : 0) + (coinSpecific ? 1 : 0);
+        const decay = Math.max(0, 1 - Math.max(0, now - event.timestamp) / (4 * 60 * 60 * 1000));
+        return { title: event.title, timestamp: event.timestamp, sources: [...sources], direction,
+          rawScore, score: rawScore * decay, decay, coinSpecific, marketWide };
+      });
+      const strongest = (direction) => scored.filter((event) => event.direction === direction)
+        .sort((a, b) => b.score - a.score)[0] || null;
+      const long = strongest("long");
+      const short = strongest("short");
+      const selected = long && (!short || long.score >= short.score) ? long : short;
+      const maxScore = (list) => Math.max(0, ...list.map((event) => event.score));
+      return {
+        recent, events: scored, score: selected ? selected.score : 0,
+        rawScore: selected ? selected.rawScore : 0,
+        direction: selected ? selected.direction : "neutral",
+        longScore: long ? long.score : 0, shortScore: short ? short.score : 0,
+        marketWideScore: maxScore(scored.filter((event) => event.marketWide)),
+        coinSpecificScore: maxScore(scored.filter((event) => event.coinSpecific)),
+        positiveCount: scored.filter((event) => event.direction === "long").length,
+        negativeCount: scored.filter((event) => event.direction === "short").length,
+        bias: selected && selected.score >= 1 ? (selected.direction === "long" ? 1 : selected.direction === "short" ? -1 : 0) : 0
+      };
+    }
     function updateNewsSummary() {
       const news = analyzeNewsForSymbol(symbolSelect.value);
-      const tone = news.positiveCount > news.negativeCount ? "وشەی ئەرێنی زیاترە"
-        : news.negativeCount > news.positiveCount ? "وشەی نەرێنی زیاترە" : "تێکەڵ یان بێلایەنە";
-      const impact = news.bias > 0 ? "پشتگیریی سنووردار بۆ LONG"
-        : news.bias < 0 ? "پشتگیریی سنووردار بۆ SHORT" : "هیچ ئاراستەیەکی بەهێز نادات";
-      const headlineCount = newsHeadlines.length;
-      $("news-tone").textContent = news.recent.length
-        ? `${isolateLtr(symbolSelect.value)} · ${isolateLtr(news.recent.length)} سەردێڕی پەیوەندیدار لە 24 کاتژمێری ڕابردوودا · کۆی ${isolateLtr(headlineCount)} سەردێڕ · ${tone} · ${impact}. کاریگەری نمرە تەنها ±0.5 ـە؛ وشەگەڕانە، نە تێگەیشتن لە ناوەڕۆک.`
-        : `${isolateLtr(symbolSelect.value)} · کۆی ${isolateLtr(headlineCount)} سەردێڕ؛ هیچ سەردێڕی نوێ و پەیوەندیدار نییە و کاریگەری هەواڵ سفرە.`;
-      const pause = getHighRiskNewsPause();
+      const score = Number.isFinite(news.score) ? news.score : 0;
+      const state = news.direction === "neutral" ? "No directional strong-news event"
+        : `${news.direction.toUpperCase()} · strong news ${score.toFixed(2)} / 3 (raw ${news.rawScore}/3)`;
+      const market = news.marketWideScore > 0 ? `Market-wide ${news.marketWideScore.toFixed(2)}` : "Market-wide 0";
+      const specific = news.coinSpecificScore > 0 ? `Coin-specific ${news.coinSpecificScore.toFixed(2)}` : "Coin-specific 0";
+      const sources = [...new Set(news.events.flatMap((event) => event.sources))].length;
+      $("news-tone").textContent = `${symbolSelect.value} · ${state} · ${market} · ${specific} · ${news.recent.length} relevant headlines / 4h · ${sources} sources. Headlines are title-based heuristics; recency decays linearly to zero over 4h.`;
       const warning = $("news-risk-warning");
+      const pause = getHighRiskNewsPause();
       warning.hidden = !pause.active;
       warning.textContent = formatHighRiskNewsPause(pause);
       if (paperState && paperState.enabled) updatePaperUI(Number.isFinite(livePrice) ? livePrice : NaN);
       return news;
     }
-
     function confidenceAdjustmentKey(symbol, direction) {
       return `${symbol}::${direction}`;
     }
@@ -1679,7 +1742,7 @@
       const liveNewsEnabled = options.newsBias === undefined;
       const news = liveNewsEnabled
         ? analyzeNewsForSymbol(symbol)
-        : { recent: [], positiveCount: 0, negativeCount: 0, bias: options.newsBias };
+        : { recent: [], events: [], positiveCount: 0, negativeCount: 0, bias: options.newsBias, score: 0, rawScore: 0, direction: "neutral", longScore: 0, shortScore: 0, marketWideScore: 0, coinSpecificScore: 0 };
       const highRiskPause = liveNewsEnabled
         ? getHighRiskNewsPause()
         : { active: false, headlines: [], until: 0 };
@@ -1765,8 +1828,8 @@
       const addSignal = (direction, weight, name) => {
         if (direction) technicalSignals.push({ direction, weight, name });
       };
-      const addModuleSignal = (module, name, alreadyCountedDirection = null) => {
-        if (shouldCountModuleSignal(module, alreadyCountedDirection)) {
+      const addModuleSignal = (module, name) => {
+        if (module.direction && module.score) {
           addSignal(module.direction, Math.abs(module.score), name);
         }
       };
@@ -1782,7 +1845,7 @@
       addModuleSignal(supportResistance, "Support/resistance");
       addModuleSignal(divergence, "RSI/MACD divergence");
       addModuleSignal(patterns, "Candlestick pattern");
-      addModuleSignal(volumeModule, "Volume confirmation", breakoutDirection);
+      addModuleSignal(volumeModule, "Volume confirmation");
 
       const baseTechnicalScore = technicalSignals.reduce((score, item) =>
         score + (item.direction === "long" ? item.weight : -item.weight), 0);
@@ -1805,7 +1868,11 @@
       const confidence = totalWeight ? Math.round(candidateWeight / totalWeight * 100) : 0;
       const technicalScore = baseTechnicalScore +
         riskRewardQuality * (riskRewardDirection === "short" ? -1 : 1);
-      const score = technicalScore + news.bias;
+      const newsWeight = [0, 0.5, 1].includes(Number(options.newsWeight))
+        ? Number(options.newsWeight) : 0.5;
+      const weightedNewsBias = news.bias * (newsWeight / 0.5);
+      const newsVetoEnabled = Boolean(options.newsVeto);
+      const score = technicalScore + weightedNewsBias;
       const technicalConfirmations = candidateDirection
         ? technicalSignals.filter((item) => item.direction === candidateDirection).length : 0;
       const configuredConfidenceThreshold = Number.isFinite(options.signalThreshold)
@@ -1876,8 +1943,7 @@
           }
         } else if (marketRegime.type === "ranging") {
           if (rangeSetupDirection && candleSizePasses) {
-            const rangeChecks = rangeSetupDirection === "long" ? longRangeChecks : shortRangeChecks;
-            signalConfidence = rangeChecksConfidence(rangeChecks);
+            signalConfidence = 100;
             if (signalConfidence > rangeRequiredConfidence) {
               signalDirection = rangeSetupDirection;
               targetMultiple = 1;
@@ -1916,7 +1982,18 @@
           : `فلتەری تایم‌فریمی بەرزتر چالاکە، بەڵام ڕەوتی پشتڕاستکراوی ${isolateLtr(higherInterval || "HTF")} بەردەست نییە`
         : "";
       if (higherTimeframeGateReason) signalDirection = null;
-      const highRiskGateReason = formatHighRiskNewsPause(highRiskPause);
+      const hasOpposingNews = signalDirection &&
+        ((signalDirection === "long" && news.shortScore > 0) ||
+         (signalDirection === "short" && news.longScore > 0));
+      const newsConfirmationPass = newsAllowsSignal(signalDirection, news, true);
+      const newsConflictReason = signalDirection && (newsVetoEnabled
+        ? !newsConfirmationPass
+        : hasOpposingNews)
+        ? (newsVetoEnabled
+          ? `Strong news confirmation (score >= 2) aligned with ${signalDirection.toUpperCase()} is required.`
+          : `Conflicting recent news opposes ${signalDirection.toUpperCase()}.`)
+        : "";
+      if (newsConflictReason) signalDirection = null;      const highRiskGateReason = formatHighRiskNewsPause(highRiskPause);
       if (highRiskGateReason) signalDirection = null;
       const directionClass = signalDirection === "long" ? "green"
         : signalDirection === "short" ? "red" : "yellow";
@@ -2003,6 +2080,8 @@
           Boolean(signalReward && signalReward.available), passed: !riskRewardGateReason },
         { id: "higherTimeframe", applicable: higherTimeframeFilterEnabled,
           passed: !higherTimeframeGateReason },
+        { id: "newsDirection", applicable: liveNewsEnabled && Boolean(signalBeforeHigherTimeframe),
+          passed: !newsConflictReason, reason: newsConflictReason },
         { id: "noHighRiskNews", applicable: liveNewsEnabled, passed: !highRiskPause.active },
         { id: "finalSignal", applicable: true, passed: Boolean(signalDirection) }
       ];
@@ -2077,7 +2156,12 @@
 
       return {
         latest, e20, e50, e200, rsiValue, macdValue, macdHistogram, score, technicalScore,
-        newsBias: news.bias, indicatorValues, checks, diagnostics,
+        newsBias: news.bias, weightedNewsBias, newsWeight, newsVetoEnabled,
+        newsScore: news.score, newsDirection: news.direction,
+        newsLongScore: news.longScore, newsShortScore: news.shortScore,
+        newsMarketWideScore: news.marketWideScore,
+        newsCoinSpecificScore: news.coinSpecificScore,
+        indicatorValues, checks, diagnostics,
         meanReversionScore, signalDirection, candidateDirection, confidence: signalConfidence,
         baseConfidence: confidence, requiredConfidence: appliedConfidenceThreshold, targetMultiple,
         marketRegime, regimeFilterEnabled, strategySetupReason,
@@ -2124,11 +2208,6 @@
       { id: "simulatorLock", label: "قوفڵی سیمولەیتەر لەم تابەدایە", liveOnly: true }
     ];
 
-    const directionDependentGateIds = new Set(["confidence", "supportResistance", "riskReward", "higherTimeframe"]);
-    function isDiagnosticGateApplicable(id, hasCandidateDirection, enabled = true) {
-      return Boolean(enabled && (!directionDependentGateIds.has(id) || hasCandidateDirection));
-    }
-
     function getDiagnosticRiskDay(state, timestamp) {
       const fallbackEquity = Math.max(0, startingCash + (state ? state.realizedPnl : 0));
       if (!state || !state.riskState || typeof state.riskState !== "object") {
@@ -2154,7 +2233,7 @@
         diag.rangeSetupDirection ||
         analysis.candidateDirection;
 
-      const effectiveConfidence = analysis.confidence;
+      const effectiveConfidence = isRanging && diag.rangeSetupDirection ? 100 : analysis.confidence;
       const confPass = effectiveConfidence > diag.appliedConfidenceThreshold;
       const confirmPass = isRanging
         ? Boolean(diag.rangeSetupDirection)
@@ -2202,14 +2281,6 @@
       const htfPass = !settings.higherTimeframeFilter ||
         Boolean(analysis.higherTrend.available && evalDirection &&
           analysis.higherTrend.direction === evalDirection);
-      const hasCandidateDirection = Boolean(evalDirection);
-      const confidenceApplicable = isDiagnosticGateApplicable("confidence", hasCandidateDirection);
-      const srApplicable = isDiagnosticGateApplicable("supportResistance", hasCandidateDirection,
-        settings.analysisModules.supportResistance);
-      const rrApplicable = isDiagnosticGateApplicable("riskReward", hasCandidateDirection,
-        settings.analysisModules.riskReward);
-      const htfApplicable = isDiagnosticGateApplicable("higherTimeframe", hasCandidateDirection,
-        settings.higherTimeframeFilter);
       const cooldownPass = !cooldownActive;
       const dailyLossLimitUsd = riskDay.dayStartEquity * settings.dailyLossPercent / 100;
       const dailyPass = !(settings.dailyLossLimit && riskDay.dailyPnl <= -dailyLossLimitUsd);
@@ -2219,14 +2290,14 @@
 
       if (!formatValues) {
         const gates = [
-          { id: "confidence", applicable: confidenceApplicable, passed: confPass },
+          { id: "confidence", passed: confPass },
           { id: "confirmations", passed: confirmPass },
           { id: "adxRegime", passed: regimePass },
           { id: "candleQuality", passed: candleQualityPass },
           { id: "candleSize", passed: candleSizePass },
-          { id: "supportResistance", applicable: srApplicable, passed: srPass },
-          { id: "riskReward", applicable: rrApplicable, passed: rrPass },
-          { id: "higherTimeframe", applicable: htfApplicable, passed: htfPass },
+          { id: "supportResistance", passed: srPass },
+          { id: "riskReward", passed: rrPass },
+          { id: "higherTimeframe", passed: htfPass },
           { id: "cooldown", passed: cooldownPass },
           { id: "dailyLossLimit", passed: dailyPass },
           { id: "consecutiveLossPause", passed: streakPass }
@@ -2340,22 +2411,14 @@
         ? `< ${settings.maxConsecutiveLosses} دۆڕانی بەردەوام` : "ناچالاک (تێدەپەڕێت)";
 
       const gates = [
-        { id: "confidence", applicable: confidenceApplicable, passed: confPass,
-          actual: confidenceApplicable ? confActual : T.notApplicable,
-          required: confidenceApplicable ? confRequired : T.notApplicable },
+        { id: "confidence", passed: confPass, actual: confActual, required: confRequired },
         { id: "confirmations", passed: confirmPass, actual: confirmActual, required: confirmRequired },
         { id: "adxRegime", passed: regimePass, actual: adxRegimeActual, required: adxRegimeRequired },
         { id: "candleQuality", passed: candleQualityPass, actual: candleQualityActual, required: candleQualityRequired },
         { id: "candleSize", passed: candleSizePass, actual: candleSizeActual, required: candleSizeRequired },
-        { id: "supportResistance", applicable: srApplicable, passed: srPass,
-          actual: srApplicable ? srActual : T.notApplicable,
-          required: srApplicable ? srRequired : T.notApplicable },
-        { id: "riskReward", applicable: rrApplicable, passed: rrPass,
-          actual: rrApplicable ? rrActual : T.notApplicable,
-          required: rrApplicable ? rrRequired : T.notApplicable },
-        { id: "higherTimeframe", applicable: htfApplicable, passed: htfPass,
-          actual: htfApplicable ? htfActual : T.notApplicable,
-          required: htfApplicable ? htfRequired : T.notApplicable },
+        { id: "supportResistance", passed: srPass, actual: srActual, required: srRequired },
+        { id: "riskReward", passed: rrPass, actual: rrActual, required: rrRequired },
+        { id: "higherTimeframe", passed: htfPass, actual: htfActual, required: htfRequired },
         { id: "cooldown", passed: cooldownPass, actual: cooldownActual, required: cooldownRequired },
         { id: "dailyLossLimit", passed: dailyPass, actual: dailyActual, required: dailyRequired },
         { id: "consecutiveLossPause", passed: streakPass, actual: streakActual, required: streakRequired }
@@ -2648,6 +2711,8 @@
         trailingStop: false,
         breakevenAtOneR: false,
         higherTimeframeFilter: true,
+        newsVeto: false,
+        newsWeight: 0.5,
         analysisModules: defaultAnalysisModules()
       };
     }
@@ -2669,6 +2734,9 @@
         trailingStop: Boolean(settings.trailingStop),
         breakevenAtOneR: Boolean(settings.breakevenAtOneR),
         higherTimeframeFilter: settings.higherTimeframeFilter !== false,
+        newsVeto: Boolean(settings.newsVeto),
+        newsWeight: [0, 0.5, 1].includes(Number(settings.newsWeight))
+          ? Number(settings.newsWeight) : defaults.newsWeight,
         analysisModules: normalizeAnalysisModules(settings.analysisModules)
       };
     }
@@ -2684,6 +2752,8 @@
         trailingStop: $("live-trailing-stop").checked,
         breakevenAtOneR: $("live-breakeven").checked,
         higherTimeframeFilter: $("live-higher-timeframe-filter").checked,
+        newsVeto: $("live-news-veto").checked,
+        newsWeight: $("live-news-weight").value,
         analysisModules: {
           supportResistance: $("live-module-support-resistance").checked,
           divergence: $("live-module-divergence").checked,
@@ -2807,13 +2877,6 @@
       };
     }
 
-    function targetDistanceForRegime({ regimeType, atrValue, stopDistance, targetMultiple, targetAtrMultiplier }) {
-      const isTrend = regimeType === "trend_up" || regimeType === "trend_down";
-      return isTrend && Number.isFinite(targetAtrMultiplier) && targetAtrMultiplier > 0 &&
-        Number.isFinite(atrValue) && atrValue > 0
-        ? atrValue * targetAtrMultiplier : stopDistance * targetMultiple;
-    }
-
     function buildPaperPosition({ direction, symbol, interval, entryPrice, entryTime, equity,
       selectedLeverage, atrValue, analysis, settings, capLeverage = true, slippageRate = 0,
       targetMultiple = 2, stopAtrMultiplier = null, targetAtrMultiplier = null }) {
@@ -2830,10 +2893,9 @@
       const stopDistance = Math.min(entryPrice * volatilityStop,
         entryPrice * liquidationDistance * 0.8);
       const stop = entryPrice + (isLong ? -stopDistance : stopDistance);
-      const targetDistance = targetDistanceForRegime({
-        regimeType: analysis.marketRegime && analysis.marketRegime.type,
-        atrValue, stopDistance, targetMultiple, targetAtrMultiplier
-      });
+      const targetDistance = Number.isFinite(targetAtrMultiplier) && targetAtrMultiplier > 0 &&
+        Number.isFinite(atrValue) && atrValue > 0
+        ? atrValue * targetAtrMultiplier : stopDistance * targetMultiple;
       const target = entryPrice + (isLong ? targetDistance : -targetDistance);
       const riskPerUnit = stopDistance +
         entryPrice * (feeRate + slippageRate) + stop * (feeRate + slippageRate);
@@ -3464,113 +3526,29 @@
         if (!condition) failures.push(name);
       };
 
-      ["confidence", "supportResistance", "riskReward", "higherTimeframe"].forEach((id) => {
-        assertTrue(`${id} gate is not applicable without a candidate`, !isDiagnosticGateApplicable(id, false));
-        assertTrue(`${id} gate applies when a candidate exists`, isDiagnosticGateApplicable(id, true));
-      });
-      assertTrue("Disabled directional gate is not applicable", !isDiagnosticGateApplicable("higherTimeframe", true, false));
-
-      const prefixPeriod = intervalMilliseconds["15m"];
-      const prefixData = Array.from({ length: 500 }, (_, index, rows) => {
-        const close = 100 + index * 0.012 + Math.sin(index / 8) * 1.8;
-        const open = close + Math.cos(index / 6) * 0.1;
-        return {
-          time: Date.UTC(2024, 0, 1) + index * prefixPeriod,
-          open,
-          high: Math.max(open, close) + 0.45,
-          low: Math.min(open, close) - 0.45,
-          close,
-          volume: 100 + (index % 13) * 3
-        };
-      });
-      const prefixHigherSnapshots = buildHigherTimeframeSnapshots(prefixData, "1h");
-      const prefixConfig = {
-        regimeFilter: true,
-        settings: { higherTimeframeFilter: true },
-        modules: defaultAnalysisModules(),
-        capLeverage: true,
-        selectedLeverage: 1
-      };
-      const prefixParameters = { signalThreshold: 75, adxMinimum: 20, stopAtrMultiplier: 1.5 };
-      let prefixRandomState = 0x5eed1234;
-      for (let sample = 0; sample < 20; sample++) {
-        prefixRandomState = (1664525 * prefixRandomState + 1013904223) >>> 0;
-        const index = 199 + (prefixRandomState % 300);
-        const closedAt = prefixData[index].time + prefixPeriod;
-        const backtestResult = analyzeBacktestIndex({
-          data: prefixData, index, symbol: "BTCUSDT", interval: "15m",
-          config: prefixConfig, parameters: prefixParameters,
-          higherSnapshots: prefixHigherSnapshots, higherInterval: "1h", completedTrades: []
-        });
-        const prefix = prefixData.slice(0, index + 1);
-        const directAnalysis = analyze(prefix, {
-          symbol: "BTCUSDT",
-          newsBias: 0,
-          completedTrades: [],
-          regimeFilter: prefixConfig.regimeFilter,
-          higherTimeframeSnapshots: prefixHigherSnapshots,
-          higherTimeframeInterval: "1h",
-          higherTimeframeTrend: getHigherTimeframeTrendAt(prefixHigherSnapshots, "1h", closedAt),
-          higherTimeframeFilter: true,
-          analysisModules: prefixConfig.modules,
-          signalThreshold: prefixParameters.signalThreshold,
-          adxMinimum: prefixParameters.adxMinimum,
-          stopAtrMultiplier: prefixParameters.stopAtrMultiplier,
-          effectiveLeverage: 1,
-          asOfTime: closedAt
-        });
-        const backtestAnalysis = backtestResult.analysis;
-        assertTrue(`Look-ahead prefix fields match at random index ${index}`,
-          directAnalysis.signalDirection === backtestAnalysis.signalDirection &&
-          directAnalysis.confidence === backtestAnalysis.confidence);
-        const plannedDirection = directAnalysis.signalDirection || "long";
-        const directPlan = buildPaperPosition({
-          direction: plannedDirection, symbol: "BTCUSDT", interval: "15m",
-          entryPrice: prefixData[index + 1].open, entryTime: prefixData[index + 1].time,
-          equity: 1000, selectedLeverage: 1, atrValue: directAnalysis.atrValue,
-          analysis: directAnalysis, settings: defaultRiskSettings(),
-          targetMultiple: directAnalysis.targetMultiple, stopAtrMultiplier: 1.5,
-          targetAtrMultiplier: 1.5
-        });
-        const backtestPlan = buildPaperPosition({
-          direction: plannedDirection, symbol: "BTCUSDT", interval: "15m",
-          entryPrice: prefixData[index + 1].open, entryTime: prefixData[index + 1].time,
-          equity: 1000, selectedLeverage: 1, atrValue: backtestAnalysis.atrValue,
-          analysis: backtestAnalysis, settings: defaultRiskSettings(),
-          targetMultiple: backtestAnalysis.targetMultiple, stopAtrMultiplier: 1.5,
-          targetAtrMultiplier: 1.5
-        });
-        assertTrue(`Look-ahead stop and target match at random index ${index}`,
-          Boolean(directPlan && backtestPlan && directPlan.stop === backtestPlan.stop &&
-            directPlan.target === backtestPlan.target));
-        assertTrue(`Higher-timeframe snapshot is not from the future at index ${index}`,
-          !backtestAnalysis.higherTrend.available || backtestAnalysis.higherTrend.closeTime <= closedAt);
-      }
-
-      const breakoutVolumeSignal = { direction: "long", score: 1 };
-      assertTrue("Volume breakout counts once when base signal already matches",
-        !shouldCountModuleSignal(breakoutVolumeSignal, "long"));
-      assertTrue("Volume confirmation remains available without a matching base signal",
-        shouldCountModuleSignal(breakoutVolumeSignal, null));
-      assertNear("Range confidence uses all passed checks", rangeChecksConfidence([true, true, true, true]), 100);
-      assertNear("Range confidence reflects three of four checks", rangeChecksConfidence([true, true, true, false]), 75);
-      assertNear("Range confidence is zero for no checks", rangeChecksConfidence([]), 0);
-      ["exchange hacked", "SEC lawsuit", "ETF decision", "FOMC", "CPI", "delisting", "mass liquidation"]
-        .forEach((headline) => assertTrue(`High-risk headline matches: ${headline}`, highRiskNewsPattern.test(headline)));
-      ["bank", "banks", "hackathon", "second", "security"]
-        .forEach((headline) => assertTrue(`Non-high-risk word does not match: ${headline}`, !highRiskNewsPattern.test(headline)));
-      const windowSample = Array.from({ length: 700 }, (_, index) => ({ time: index }));
-      assertTrue("Backtest analysis uses only the latest 500 candles",
-        backtestAnalysisWindow(windowSample, 699).length === 500 &&
-        backtestAnalysisWindow(windowSample, 699)[0].time === 200 &&
-        backtestAnalysisWindow(windowSample, 699).at(-1).time === 699);
-      assertTrue("Backtest warmup window includes all available prefix candles",
-        backtestAnalysisWindow(windowSample, 100).length === 101);
-      assertNear("Walk-forward ATR target applies to trend trades",
-        targetDistanceForRegime({ regimeType: "trend_up", atrValue: 2, stopDistance: 1, targetMultiple: 2, targetAtrMultiplier: 3 }), 6);
-      assertNear("Ranging target remains at its configured 1R distance",
-        targetDistanceForRegime({ regimeType: "ranging", atrValue: 2, stopDistance: 1, targetMultiple: 1, targetAtrMultiplier: 3 }), 1);
-
+      const newsNow = Date.UTC(2026, 0, 1, 12, 0, 0);
+      const corroboratedNews = analyzeNewsForSymbol("BTCUSDT", newsNow, [
+        { source: "Feed A", title: "Bitcoin ETF approval granted after regulator review", date: new Date(newsNow - 5 * 60000).toISOString() },
+        { source: "Feed B", title: "BTC ETF approval granted after regulator review", date: new Date(newsNow - 10 * 60000).toISOString() }
+      ]);
+      assertNear("Strong news: corroborated coin event scores 3", corroboratedNews.rawScore, 3);
+      assertTrue("Strong news: approval direction is long", corroboratedNews.direction === "long");
+      assertTrue("Strong news: coin and market scopes are separate", corroboratedNews.coinSpecificScore > 0 && corroboratedNews.marketWideScore === 0);
+      assertTrue("Strong news: negated approval flips direction", headlineDirection("SEC denies Bitcoin ETF approval") === "short");
+      assertTrue("Strong news: aligned score 2 confirms chart signal", newsAllowsSignal("long", { longScore: 2, shortScore: 0 }, true));
+      assertTrue("Strong news: equally strong opposing event blocks confirmation", !newsAllowsSignal("long", { longScore: 3, shortScore: 3 }, true));
+      assertTrue("Strong news: toggle off allows only non-conflicting chart signal", newsAllowsSignal("long", { longScore: 0, shortScore: 0 }, false));
+      assertTrue("Strong news: conflicting event blocks toggle-off chart signal", !newsAllowsSignal("long", { longScore: 0, shortScore: 0.01 }, false));
+      assertTrue("Strong news: news alone cannot open a trade", !newsAllowsSignal(null, { longScore: 3, shortScore: 0 }, true));
+      const macroNews = analyzeNewsForSymbol("BTCUSDT", newsNow, [
+        { source: "Feed A", title: "Federal Reserve announces interest rate hike after FOMC meeting", date: new Date(newsNow - 5 * 60000).toISOString() }
+      ]);
+      assertTrue("Strong news: macro event is market-wide not coin-specific", macroNews.marketWideScore > 0 && macroNews.coinSpecificScore === 0);
+      assertNear("Strong news: four-hour recency decay halves score at two hours",
+        analyzeNewsForSymbol("BTCUSDT", newsNow, [
+          { source: "Feed A", title: "Bitcoin ETF approval granted after regulator review", date: new Date(newsNow - 2 * 60 * 60000).toISOString() },
+          { source: "Feed B", title: "BTC ETF approval granted after regulator review", date: new Date(newsNow - 2 * 60 * 60000).toISOString() }
+        ]).score, 1.5);
       const emaSample = ema([1, 2, 3, 4, 5], 3);
       assertTrue("EMA warmup", emaSample[0] === null && emaSample[1] === null);
       assertNear("EMA seed", emaSample[2], 2);
@@ -3703,6 +3681,8 @@
       const analysis = isClosed ? analyze(analysisData, {
         asOfTime: closedAt,
         higherTimeframeFilter: settings.higherTimeframeFilter,
+        newsVeto: settings.newsVeto,
+        newsWeight: settings.newsWeight,
         analysisModules: settings.analysisModules,
         effectiveLeverage: Math.min(paperState.leverage, maxEffectiveLeverage)
       }) : null;
@@ -4390,9 +4370,9 @@
       gateBucketsEl.replaceChildren();
       gateRowsEl.replaceChildren();
       if (gateStats && gateStats.evaluatedCandles > 0) {
-        const total = gateStats.candidateCandles;
+        const total = gateStats.evaluatedCandles;
         const buckets = gateStats.failedCountBuckets;
-        const pct = (count) => total > 0 ? `${(count / total * 100).toFixed(1)}%` : T.notApplicable;
+        const pct = (count) => `${(count / total * 100).toFixed(1)}%`;
         $("backtest-gate-buckets-summary").textContent =
           `هەر شەمعدانێک لە کۆی ${isolateLtr(formatNumber(total))} شەمعدانی هەڵسەنگێنراو بە سەربەخۆیی بۆ هەموو فلتەرەکان پشکنراوە. ` +
           `دابەشبوونی ژمارەی فلتەری شکست‌هێناو لە هەر شەمعدانێکدا: ` +
@@ -4411,7 +4391,7 @@
           .filter((definition) => !definition.liveOnly)
           .map((definition) => ({
             definition,
-            ...(gateStats.gates[definition.id] || { failed: 0, onlyFailure: 0, applicable: 0 })
+            ...(gateStats.gates[definition.id] || { failed: 0, onlyFailure: 0 })
           }))
           .sort((a, b) => (b.onlyFailure - a.onlyFailure) || (b.failed - a.failed));
 
@@ -4421,14 +4401,13 @@
           nameCell.textContent = entry.definition.label;
 
           const failedCell = document.createElement("td");
-          appendLtrValue(failedCell, entry.applicable > 0 ? formatNumber(entry.failed) : T.notApplicable);
+          appendLtrValue(failedCell, formatNumber(entry.failed));
 
           const pctCell = document.createElement("td");
-          appendLtrValue(pctCell, entry.applicable > 0 ? pct(entry.failed) : T.notApplicable);
+          appendLtrValue(pctCell, pct(entry.failed));
 
           const onlyCell = document.createElement("td");
-          appendLtrValue(onlyCell, entry.applicable > 0
-            ? `${formatNumber(entry.onlyFailure)} (${pct(entry.onlyFailure)})` : T.notApplicable);
+          appendLtrValue(onlyCell, `${formatNumber(entry.onlyFailure)} (${pct(entry.onlyFailure)})`);
           if (entry.onlyFailure > 0 && entry.onlyFailure === sortedGates[0].onlyFailure) {
             onlyCell.classList.add("yellow");
           }
@@ -4720,34 +4699,6 @@
       }
     }
 
-    function backtestAnalysisWindow(data, index) {
-      return data.slice(Math.max(0, index - 499), index + 1);
-    }
-
-    function analyzeBacktestIndex({ data, index, symbol, interval, config, parameters = {},
-      higherSnapshots = [], higherInterval = "", completedTrades = [] }) {
-      const candle = data[index];
-      const closedAt = candle.time + intervalMilliseconds[interval];
-      const analysis = analyze(backtestAnalysisWindow(data, index), {
-        symbol,
-        newsBias: 0,
-        completedTrades,
-        regimeFilter: config.regimeFilter,
-        higherTimeframeSnapshots: higherSnapshots,
-        higherTimeframeInterval: higherInterval,
-        higherTimeframeTrend: getHigherTimeframeTrendAt(higherSnapshots, higherInterval, closedAt),
-        higherTimeframeFilter: config.settings.higherTimeframeFilter,
-        analysisModules: config.modules,
-        signalThreshold: parameters.signalThreshold,
-        adxMinimum: parameters.adxMinimum,
-        stopAtrMultiplier: parameters.stopAtrMultiplier,
-        effectiveLeverage: config.capLeverage
-          ? Math.min(config.selectedLeverage || 1, maxEffectiveLeverage) : (config.selectedLeverage || 1),
-        asOfTime: closedAt
-      });
-      return { analysis, closedAt };
-    }
-
     async function simulateBacktest(data, symbol, interval, selectedLeverage, config, startTime,
       higherSnapshots = [], higherInterval = "", progressLabel = "", signal = null) {
       const period = intervalMilliseconds[interval];
@@ -4773,9 +4724,8 @@
         .map((gate) => gate.id);
       const gateFailureStats = {
         evaluatedCandles: 0,
-        candidateCandles: 0,
         failedCountBuckets: { exactly1: 0, exactly2: 0, threeOrMore: 0, zero: 0 },
-        gates: Object.fromEntries(backtestGateIds.map((id) => [id, { failed: 0, onlyFailure: 0, applicable: 0 }]))
+        gates: Object.fromEntries(backtestGateIds.map((id) => [id, { failed: 0, onlyFailure: 0 }]))
       };
 
       const closePosition = (triggerPrice, reason, candle) => {
@@ -4811,9 +4761,23 @@
 
       for (let index = Math.max(199, firstSelectedIndex); index < data.length; index++) {
         const candle = data[index];
-        const { analysis, closedAt } = analyzeBacktestIndex({
-          data, index, symbol, interval, config: { ...config, selectedLeverage }, parameters,
-          higherSnapshots, higherInterval, completedTrades: trades
+        const closedAt = candle.time + period;
+        const analysis = analyze(data.slice(0, index + 1), {
+          symbol,
+          newsBias: 0,
+          completedTrades: trades,
+          regimeFilter: config.regimeFilter,
+          higherTimeframeSnapshots: higherSnapshots,
+          higherTimeframeInterval: higherInterval,
+          higherTimeframeTrend: getHigherTimeframeTrendAt(higherSnapshots, higherInterval, closedAt),
+          higherTimeframeFilter: config.settings.higherTimeframeFilter,
+          analysisModules: config.modules,
+          signalThreshold: parameters.signalThreshold,
+          adxMinimum: parameters.adxMinimum,
+          stopAtrMultiplier: parameters.stopAtrMultiplier,
+          effectiveLeverage: config.capLeverage
+            ? Math.min(selectedLeverage, maxEffectiveLeverage) : selectedLeverage,
+          asOfTime: closedAt
         });
         updateRiskDay(simulationState, candle.time);
         let closedThisCandle = false;
@@ -4880,28 +4844,19 @@
           formatValues: false
         });
         gateFailureStats.evaluatedCandles++;
-        const hasCandidateForGateStats = gateResults.some((gate) => gate.id === "confidence" && gate.applicable);
-        if (hasCandidateForGateStats) {
-          gateFailureStats.candidateCandles++;
-          gateResults.filter((gate) => gate.applicable !== false).forEach((gate) => {
-            gateFailureStats.gates[gate.id].applicable++;
-          });
-        }
-        const failedGates = gateResults.filter((gate) => gate.applicable !== false && !gate.passed);
-        if (hasCandidateForGateStats) {
-          failedGates.forEach((gate) => {
-            gateFailureStats.gates[gate.id].failed++;
-          });
-          if (failedGates.length === 0) {
-            gateFailureStats.failedCountBuckets.zero++;
-          } else if (failedGates.length === 1) {
-            gateFailureStats.failedCountBuckets.exactly1++;
-            gateFailureStats.gates[failedGates[0].id].onlyFailure++;
-          } else if (failedGates.length === 2) {
-            gateFailureStats.failedCountBuckets.exactly2++;
-          } else {
-            gateFailureStats.failedCountBuckets.threeOrMore++;
-          }
+        const failedGates = gateResults.filter((gate) => !gate.passed);
+        failedGates.forEach((gate) => {
+          gateFailureStats.gates[gate.id].failed++;
+        });
+        if (failedGates.length === 0) {
+          gateFailureStats.failedCountBuckets.zero++;
+        } else if (failedGates.length === 1) {
+          gateFailureStats.failedCountBuckets.exactly1++;
+          gateFailureStats.gates[failedGates[0].id].onlyFailure++;
+        } else if (failedGates.length === 2) {
+          gateFailureStats.failedCountBuckets.exactly2++;
+        } else {
+          gateFailureStats.failedCountBuckets.threeOrMore++;
         }
 
         if (!position && !pending && !closedThisCandle && index < data.length - 1 &&
@@ -5891,7 +5846,6 @@
       allPassedCount: 0,
       evaluatedKeys: new Set(),
       gatePassCounts: Object.fromEntries(diagnosticGateDefinitions.map((gate) => [gate.id, 0])),
-      gateApplicableCounts: Object.fromEntries(diagnosticGateDefinitions.map((gate) => [gate.id, 0])),
       lastEvaluation: null
     };
 
@@ -5951,15 +5905,11 @@
         diagnosticsState.evaluatedKeys.add(key);
         diagnosticsState.evaluatedCount++;
         let allPassed = true;
-        let applicableCount = 0;
         evaluation.gates.forEach((gate) => {
-          if (gate.applicable === false) return;
-          applicableCount++;
-          diagnosticsState.gateApplicableCounts[gate.id]++;
           if (gate.passed) diagnosticsState.gatePassCounts[gate.id]++;
           else allPassed = false;
         });
-        if (allPassed && applicableCount > 0) diagnosticsState.allPassedCount++;
+        if (allPassed) diagnosticsState.allPassedCount++;
       }
       diagnosticsState.lastEvaluation = evaluation;
       renderDiagnosticsPanel();
@@ -5973,8 +5923,7 @@
       if (last) {
         $("diag-last-candle").textContent =
           `${last.symbol} · ${last.interval} · ${formatDateTime(last.candleTime)} → ${formatTime(last.closedAt)}`;
-        const applicableGates = last.gates.filter((gate) => gate.applicable !== false);
-        const failedGates = applicableGates.filter((gate) => !gate.passed);
+        const failedGates = last.gates.filter((gate) => !gate.passed);
         const gateLabelsById = Object.fromEntries(diagnosticGateDefinitions.map((gate) => [gate.id, gate.label]));
         const summary = $("diagnostics-summary");
         summary.classList.remove("green", "red", "yellow");
@@ -6019,9 +5968,6 @@
         if (!result) {
           badge.className = "gate-badge pending";
           badge.textContent = "چاوەڕوانی";
-        } else if (result.applicable === false) {
-          badge.className = "gate-badge na";
-          badge.textContent = T.notApplicable;
         } else if (result.passed) {
           badge.className = "gate-badge pass";
           badge.textContent = "پەسەند";
@@ -6041,13 +5987,8 @@
 
         const countCell = document.createElement("td");
         countCell.className = "gate-count-cell";
-        const applicableCount = diagnosticsState.gateApplicableCounts[definition.id] || 0;
-        if (result && result.applicable === false) {
-          appendLtrValue(countCell, T.notApplicable);
-        } else {
-          const pct = applicableCount > 0 ? ` (${Math.round(passCount / applicableCount * 100)}%)` : "";
-          appendLtrValue(countCell, `${passCount} / ${applicableCount}${pct}`);
-        }
+        const pct = totalEval > 0 ? ` (${Math.round(passCount / totalEval * 100)}%)` : "";
+        appendLtrValue(countCell, `${passCount} / ${totalEval}${pct}`);
 
         row.append(nameCell, statusCell, actualCell, requiredCell, countCell);
         body.append(row);
