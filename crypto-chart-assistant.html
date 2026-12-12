@@ -383,6 +383,11 @@
             <small class="muted risk-help">LONG تەنها کاتێک ڕێگەپێدراوە کە Close &gt; EMA 50 &gt; EMA 200 بێت؛ SHORT پێچەوانەی ئەوەیە. تەنها شەمعدانی تەواوبووی تایم‌فریمی بەرزتر بەکاردێت.</small>
           </div>
           <div class="risk-control">
+            <label class="risk-option"><input id="live-range-relaxed" type="checkbox"> ڕێگەدان بە setup ـی ڕینج بە 3/4 پشکنین لەگەڵ شەمعدانی ڕەتکردنەوە</label>
+            <label class="risk-option"><input id="live-confidence-inclusive" type="checkbox"> قبووڵکردنی Confidence ـی یەکسان بە سنوور (&gt;=)</label>
+            <small class="muted risk-help">بنەڕەت strict ـە: ڕینج 4/4 و Confidence &gt;. ئەم دوو هەڵبژاردەیە تەنها دوو یاسای باسکراو دەگۆڕن.</small>
+          </div>
+          <div class="risk-control">
             <label class="risk-option"><input id="live-news-veto" type="checkbox"> Require strong aligned news (score 2+); off allows chart signals only when no news conflicts</label>
             <small class="muted risk-help">ئەگەر چالاک بێت، هەواڵی ئاراستەدار کە پێچەوانەی سیگناڵی چارتە، چوونەژوورەوە ڕادەگرێت.</small>
           </div>
@@ -521,6 +526,9 @@
             <label class="risk-option"><input id="bt-risk-sizing" type="checkbox" checked> قەبارە بە مەترسیی ڕێژەیی</label>
             <label>مەترسیی هەر مامەڵە (%)<input id="bt-risk-percent" type="number" min="0.1" max="5" step="0.1" value="1"></label>
             <label class="risk-option"><input id="bt-regime-filter" type="checkbox" checked> بەکارهێنانی فلتەری دۆخی بازاڕ</label>
+            <label class="risk-option"><input id="bt-range-relaxed" type="checkbox"> Relaxed range setup: 3/4 + rejection candle</label>
+            <label class="risk-option"><input id="bt-confidence-inclusive" type="checkbox"> Relaxed confidence comparison: &gt;=</label>
+            <label class="risk-option"><input id="bt-disable-ranging" type="checkbox"> Disable ranging trades (trend-only)</label>
             <label class="risk-option"><input id="bt-higher-timeframe-filter" type="checkbox" checked> پشتڕاستکردنەوەی تایم‌فریمی بەرزتر</label>
             <label class="risk-option"><input id="bt-module-support-resistance" type="checkbox" checked> ماژوولی پشتگیری/بەرگری</label>
             <label class="risk-option"><input id="bt-module-divergence" type="checkbox" checked> ماژوولی جیاوازی RSI/MACD</label>
@@ -1465,6 +1473,23 @@
       return checks.length ? Math.round(checks.filter(Boolean).length / checks.length * 100) : 0;
     }
 
+    const defaultStrategyConfig = Object.freeze({
+      allowThreeOfFourRangeSetup: false,
+      allowEqualConfidence: false
+    });
+
+    function normalizeStrategyConfig(config = {}) {
+      return {
+        allowThreeOfFourRangeSetup: Boolean(config.allowThreeOfFourRangeSetup),
+        allowEqualConfidence: Boolean(config.allowEqualConfidence)
+      };
+    }
+
+    function passesConfidenceThreshold(confidence, threshold, strategyConfig = defaultStrategyConfig) {
+      return normalizeStrategyConfig(strategyConfig).allowEqualConfidence
+        ? confidence >= threshold : confidence > threshold;
+    }
+
     function combineDirectionalWeights(longWeight, shortWeight, weightedNewsBias) {
       const newsVote = weightedNewsBias;
       const longTotal = longWeight + Math.max(0, newsVote);
@@ -1487,9 +1512,10 @@
         opposingScore >= 2;
     }
 
-    function rangeSetupPasses(checks) {
+    function rangeSetupPasses(checks, strategyConfig = defaultStrategyConfig) {
+      const { allowThreeOfFourRangeSetup } = normalizeStrategyConfig(strategyConfig);
       return checks.length === 4 && Boolean(checks[3]) &&
-        checks.filter(Boolean).length >= 3;
+        checks.filter(Boolean).length >= (allowThreeOfFourRangeSetup ? 3 : 4);
     }
 
     function analyzeVolumeBreakout(latest, priorHigh, priorLow, volumeRatio, enabled) {
@@ -1766,6 +1792,7 @@
       const closes = data.map((candle) => candle.close);
       const latest = data[data.length - 1];
       const symbol = options.symbol || symbolSelect.value;
+      const strategyConfig = normalizeStrategyConfig(options.strategyConfig);
       const analysisModules = normalizeAnalysisModules(options.analysisModules);
       const higherInterval = options.higherTimeframeInterval || higherTimeframeInterval;
       const higherTrend = options.higherTimeframeTrend ||
@@ -1869,8 +1896,10 @@
         latest.high >= upper * 0.9995 && latest.close < upper * 1.001,
         latest.close < latest.open && candleBodyRatio >= 0.25 && candleClosePosition <= 0.45
       ];
-      const longRangeSetup = marketRegime.type === "ranging" && rangeSetupPasses(longRangeChecks);
-      const shortRangeSetup = marketRegime.type === "ranging" && rangeSetupPasses(shortRangeChecks);
+      const longRangeSetup = marketRegime.type === "ranging" &&
+        rangeSetupPasses(longRangeChecks, strategyConfig);
+      const shortRangeSetup = marketRegime.type === "ranging" &&
+        rangeSetupPasses(shortRangeChecks, strategyConfig);
       const rangeSetupDirection = longRangeSetup ? "long" : shortRangeSetup ? "short" : null;
       const regimeFilterEnabled = options.regimeFilter !== false;
       const supportResistance = analyzeSupportResistance(
@@ -1969,7 +1998,8 @@
       const candleSizePasses = atrValue !== null && candleRange <= atrValue * 2.2;
       const trendQualityPasses = candidateDirection &&
         ((adxValue !== null && adxValue >= adxMinimum) || confirmedBreakout);
-      const legacySignalDirection = candidateDirection && confidence > requiredConfidence &&
+      const legacySignalDirection = candidateDirection &&
+        passesConfidenceThreshold(confidence, requiredConfidence, strategyConfig) &&
         technicalConfirmations >= 3 && candidateWeight >= 4 && trendQualityPasses &&
         rangeFilterPasses && candleQualityPasses && candleSizePasses
         ? candidateDirection : null;
@@ -1994,7 +2024,8 @@
         marketRegime.type === "ranging" && rangeSetupDirection
         ? rangeRequiredConfidence : requiredConfidence;
       const trendFiltersPass = trendSetupDirection &&
-        candidateDirection === trendSetupDirection && confidence > requiredConfidence &&
+        candidateDirection === trendSetupDirection &&
+        passesConfidenceThreshold(confidence, requiredConfidence, strategyConfig) &&
         technicalConfirmations >= 2 && candidateWeight >= 3 && candleQualityPasses && candleSizePasses;
       let strategyGateReason = "";
       let strategySetupReason = "";
@@ -2017,13 +2048,16 @@
               : "گەڕانەوەی نرخ (pullback) و ڕەتکردنەوەی شەمعدان لە ئاراستەی ڕەوت.";
           }
         } else if (marketRegime.type === "ranging") {
-          if (rangeSetupDirection && candleSizePasses) {
+          if (options.disableRangingTrades) {
+            strategyGateReason = "Ranging trades are disabled for this backtest.";
+          } else if (rangeSetupDirection && candleSizePasses) {
             const rangeChecks = rangeSetupDirection === "long" ? longRangeChecks : shortRangeChecks;
             signalConfidence = rangeChecksConfidence(rangeChecks);
-            if (signalConfidence >= rangeRequiredConfidence) {
+            if (passesConfidenceThreshold(signalConfidence, rangeRequiredConfidence, strategyConfig)) {
               signalDirection = rangeSetupDirection;
               targetMultiple = 1;
-              strategySetupReason = `گەڕانەوە لە لێواری ڕینج: لانیکەم 3/4 نیشانە لەگەڵ شەمعدانی ڕەتکردنەوە؛ ئامانج 1R.`;
+              const rangeRequirement = strategyConfig.allowThreeOfFourRangeSetup ? "3/4" : "4/4";
+              strategySetupReason = `گەڕانەوە لە لێواری ڕینج: ${rangeRequirement} پشکنین و شەمعدانی ڕەتکردنەوە؛ ئامانج 1R.`;
             } else {
               strategyGateReason = `هێزی setup دەبێت لانیکەم ${isolateLtr(`${rangeRequiredConfidence}%`)} بێت`;
             }
@@ -2032,7 +2066,8 @@
           } else {
             const longScore = longRangeChecks.filter(Boolean).length;
             const shortScore = shortRangeChecks.filter(Boolean).length;
-            strategyGateReason = `setup ـی ڕینج پێویستی بە 3/4 نیشانە و شەمعدانی ڕەتکردنەوەی هاوتا هەیە (${Math.max(longScore, shortScore)}/4)`;
+            const rangeRequirement = strategyConfig.allowThreeOfFourRangeSetup ? "3/4" : "4/4";
+            strategyGateReason = `setup ـی ڕینج پێویستی بە ${rangeRequirement} پشکنین و شەمعدانی ڕەتکردنەوەی هاوتا هەیە (${Math.max(longScore, shortScore)}/4)`;
           }
         } else {
           strategyGateReason = "بازاڕ پڕجووڵە یان ئاڵۆزە؛ بۆتەکە بە مەبەست مامەڵە ناکات";
@@ -2085,14 +2120,18 @@
         const alignedTrendSetup = (marketRegime.type === "trend_up" || marketRegime.type === "trend_down") &&
           trendSetupDirection && candidateDirection === trendSetupDirection;
         if (alignedTrendSetup && !signalDirection) {
-          if (confidence <= requiredConfidence) gateReasons.push(`هێز دەبێت زیاتر بێت لە ${isolateLtr(`${requiredConfidence}%`)}`);
+          if (!passesConfidenceThreshold(confidence, requiredConfidence, strategyConfig)) {
+            gateReasons.push(`هێز دەبێت ${strategyConfig.allowEqualConfidence ? "لە کەمترینەوە" : "زیاتر بێت لە"} ${isolateLtr(`${requiredConfidence}%`)}`);
+          }
           if (technicalConfirmations < 2) gateReasons.push("کەمتر لە 2 پشتگیریی تەکنیکی");
           if (candidateWeight < 3) gateReasons.push("کێشی پشتگیری کەمە");
           if (!candleQualityPasses) gateReasons.push("شەمعدان جەستەی بەهێز نییە یان داخستنەکەی لە ئاراستەی ئاماژە دوورە");
           if (!candleSizePasses) gateReasons.push(`شەمعدان بە پێی ${isolateLtr("ATR")} زۆر گەورەیە؛ شوێنی داخڵبوون دوای جووڵە مەترسیدارە`);
         }
       } else {
-        if (confidence <= requiredConfidence) gateReasons.push(`هێز دەبێت زیاتر بێت لە ${isolateLtr(`${requiredConfidence}%`)}`);
+        if (!passesConfidenceThreshold(confidence, requiredConfidence, strategyConfig)) {
+          gateReasons.push(`هێز دەبێت ${strategyConfig.allowEqualConfidence ? "لە کەمترینەوە" : "زیاتر بێت لە"} ${isolateLtr(`${requiredConfidence}%`)}`);
+        }
         if (technicalConfirmations < 3) gateReasons.push("کەمتر لە 3 پشتگیریی تەکنیکی");
         if (candidateWeight < 4) gateReasons.push("کێشی پشتگیری کەمە");
         if (!trendQualityPasses) gateReasons.push(`هێزی ڕەوت ${isolateLtr("ADX")} نزمە و شکاندنی قەبارەدار نییە`);
@@ -2105,9 +2144,9 @@
       const requiredCandidateWeight = regimeFilterEnabled &&
         (marketRegime.type === "trend_up" || marketRegime.type === "trend_down") ? 3 : 4;
       const displayedConfirmations = regimeFilterEnabled && marketRegime.type === "ranging"
-        ? `${Math.max(longRangeChecks.filter(Boolean).length, shortRangeChecks.filter(Boolean).length)}/4 (پێویست: 3/4 + شەمعدانی ڕەتکردنەوە)`
+        ? `${Math.max(longRangeChecks.filter(Boolean).length, shortRangeChecks.filter(Boolean).length)}/4 (پێویست: ${strategyConfig.allowThreeOfFourRangeSetup ? "3/4" : "4/4"} + شەمعدانی ڕەتکردنەوە)`
         : `${technicalConfirmations} (لانیکەم ${isolateLtr(String(requiredConfirmationsCount))})`;
-      const confidenceComparator = regimeFilterEnabled && marketRegime.type === "ranging" ? ">=" : ">";
+      const confidenceComparator = strategyConfig.allowEqualConfidence ? ">=" : ">";
       const moduleScore = technicalScore - baseTechnicalScore;
       const summary = `هێزی ئاماژە ${isolateLtr(`${signalConfidence}%`)} · پشتگیری ${isolateLtr(displayedConfirmations)} · ` +
         `سنوور ${confidenceComparator} ${isolateLtr(`${appliedConfidenceThreshold}%`)}. نمرەی تەکنیکی ${isolateLtr(`${technicalScore > 0 ? "+" : ""}${technicalScore}`)} · ` +
@@ -2136,9 +2175,7 @@
       const checks = [
         { id: "technicalDirection", applicable: true, passed: Boolean(candidateDirection) },
         { id: "confidenceThreshold", applicable: true,
-          passed: rangeStrategyActive
-            ? signalConfidence >= appliedConfidenceThreshold
-            : signalConfidence > appliedConfidenceThreshold },
+          passed: passesConfidenceThreshold(signalConfidence, appliedConfidenceThreshold, strategyConfig) },
         { id: "technicalConfirmations", applicable: !rangeStrategyActive,
           passed: rangeStrategyActive || technicalConfirmations >= requiredConfirmationsCount },
         { id: "candidateWeight", applicable: !rangeStrategyActive,
@@ -2205,6 +2242,7 @@
       const diagnostics = {
         adxMinimum,
         appliedConfidenceThreshold,
+        strategyConfig,
         candidateWeight,
         longRangeChecksCount: longRangeChecks.filter(Boolean).length,
         shortRangeChecksCount: shortRangeChecks.filter(Boolean).length,
@@ -2248,7 +2286,7 @@
         marketRegime, regimeFilterEnabled, strategySetupReason,
         higherTrend, higherTimeframeFilterEnabled,
         highRiskPause,
-        analysisModules, moduleScore,
+        analysisModules, moduleScore, strategyConfig,
         technicalConfirmations, adxValue, atrValue, atrPercent, upper, lower, volumeRatio,
         rangePosition, candleBodyRatio, candleClosePosition,
         direction: signalLabel, directionClass, summary,
@@ -2306,6 +2344,7 @@
       cooldownCandlesLeft = 0, riskDay, includeLiveGates = true, liveState = null, formatValues = true }) {
       const diag = analysis.diagnostics;
       const regime = analysis.marketRegime || {};
+      const strategyConfig = normalizeStrategyConfig(diag.strategyConfig);
       const isRanging = analysis.regimeFilterEnabled && regime.type === "ranging";
       const isTrend = analysis.regimeFilterEnabled &&
         (regime.type === "trend_up" || regime.type === "trend_down");
@@ -2316,9 +2355,9 @@
         analysis.candidateDirection;
 
       const effectiveConfidence = analysis.confidence;
-      const confPass = isRanging
-        ? effectiveConfidence >= diag.appliedConfidenceThreshold
-        : effectiveConfidence > diag.appliedConfidenceThreshold;
+      const confPass = passesConfidenceThreshold(
+        effectiveConfidence, diag.appliedConfidenceThreshold, strategyConfig
+      );
       const confirmPass = isRanging
         ? Boolean(diag.rangeSetupDirection)
         : isTrend
@@ -2406,12 +2445,14 @@
         ? "—" : `${formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
       const confActual = `${fmtPct(effectiveConfidence)}${evalDirection ? ` (${evalDirection.toUpperCase()})` : ""}`;
-      const confRequired = `${isRanging ? ">=" : ">"} ${diag.appliedConfidenceThreshold}%`;
+      const confRequired = `${strategyConfig.allowEqualConfidence ? ">=" : ">"} ${diag.appliedConfidenceThreshold}%`;
 
       const confirmActual = isRanging
         ? `${Math.max(diag.longRangeChecksCount, diag.shortRangeChecksCount)}/4 (پشکنینی ڕینج)`
         : `${analysis.technicalConfirmations} (کێش ${diag.candidateWeight})`;
-      const confirmRequired = isRanging ? ">= 3/4 + شەمعدانی ڕەتکردنەوە" : isTrend ? ">= 2 (کێش >= 3)" : ">= 3 (کێش >= 4)";
+      const confirmRequired = isRanging
+        ? `>= ${strategyConfig.allowThreeOfFourRangeSetup ? "3/4" : "4/4"} + شەمعدانی ڕەتکردنەوە`
+        : isTrend ? ">= 2 (کێش >= 3)" : ">= 3 (کێش >= 4)";
 
       const adxText = analysis.adxValue === null
         ? "—" : formatNumber(analysis.adxValue, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -2808,6 +2849,7 @@
         higherTimeframeFilter: true,
         newsVeto: false,
         newsWeight: 0.5,
+        strategyConfig: normalizeStrategyConfig(),
         analysisModules: defaultAnalysisModules()
       };
     }
@@ -2832,6 +2874,7 @@
         newsVeto: Boolean(settings.newsVeto),
         newsWeight: [0, 0.5, 1].includes(Number(settings.newsWeight))
           ? Number(settings.newsWeight) : defaults.newsWeight,
+        strategyConfig: normalizeStrategyConfig(settings.strategyConfig),
         analysisModules: normalizeAnalysisModules(settings.analysisModules)
       };
     }
@@ -2849,6 +2892,10 @@
         higherTimeframeFilter: $("live-higher-timeframe-filter").checked,
         newsVeto: $("live-news-veto").checked,
         newsWeight: $("live-news-weight").value,
+        strategyConfig: {
+          allowThreeOfFourRangeSetup: $("live-range-relaxed").checked,
+          allowEqualConfidence: $("live-confidence-inclusive").checked
+        },
         analysisModules: {
           supportResistance: $("live-module-support-resistance").checked,
           divergence: $("live-module-divergence").checked,
@@ -3284,6 +3331,8 @@
       $("live-trailing-stop").checked = risk.trailingStop;
       $("live-breakeven").checked = risk.breakevenAtOneR;
       $("live-higher-timeframe-filter").checked = risk.higherTimeframeFilter;
+      $("live-range-relaxed").checked = risk.strategyConfig.allowThreeOfFourRangeSetup;
+      $("live-confidence-inclusive").checked = risk.strategyConfig.allowEqualConfidence;
       $("live-module-support-resistance").checked = risk.analysisModules.supportResistance;
       $("live-module-divergence").checked = risk.analysisModules.divergence;
       $("live-module-patterns").checked = risk.analysisModules.patterns;
@@ -3689,14 +3738,26 @@
       assertTrue("Weighted news: aligned or neutral news is not opposing",
         !hasStrongOpposingNews("long", { longScore: 2, shortScore: 0 }) &&
         !hasStrongOpposingNews("short", { longScore: 0, shortScore: 0 }));
-      assertTrue("Range setup: three checks pass when candle rejection is present",
-        rangeSetupPasses([true, true, false, true]));
-      assertTrue("Range setup: candle rejection remains mandatory",
-        !rangeSetupPasses([true, true, true, false]));
-      assertTrue("Range setup: two checks are insufficient",
-        !rangeSetupPasses([true, false, false, true]));
-      assertTrue("Range setup: three checks meet the default confidence threshold",
-        rangeChecksConfidence([true, true, false, true]) >= 75);
+      assertTrue("Range setup strict mode: all four checks pass",
+        rangeSetupPasses([true, true, true, true]));
+      assertTrue("Range setup strict mode: three checks are insufficient",
+        !rangeSetupPasses([true, true, false, true]));
+      assertTrue("Range setup relaxed mode: three checks pass with candle rejection",
+        rangeSetupPasses([true, true, false, true], {
+          allowThreeOfFourRangeSetup: true
+        }));
+      assertTrue("Range setup relaxed mode: candle rejection remains mandatory",
+        !rangeSetupPasses([true, true, true, false], {
+          allowThreeOfFourRangeSetup: true
+        }));
+      assertTrue("Confidence strict mode rejects equality",
+        !passesConfidenceThreshold(75, 75));
+      assertTrue("Confidence relaxed mode accepts equality",
+        passesConfidenceThreshold(75, 75, { allowEqualConfidence: true }));
+      assertTrue("Confidence relaxed mode still rejects below threshold",
+        !passesConfidenceThreshold(74, 75, { allowEqualConfidence: true }));
+      assertNear("Range confidence: three checks produce 75%",
+        rangeChecksConfidence([true, true, false, true]), 75);
 
       const poolingSample = [
         { symbol: "BTCUSDT", direction: "long", pnl: 100, initialRiskCash: 50, exitTime: 2 },
@@ -3856,6 +3917,7 @@
         higherTimeframeFilter: settings.higherTimeframeFilter,
         newsVeto: settings.newsVeto,
         newsWeight: settings.newsWeight,
+        strategyConfig: settings.strategyConfig,
         analysisModules: settings.analysisModules,
         effectiveLeverage: Math.min(paperState.leverage, maxEffectiveLeverage)
       }) : null;
@@ -4175,6 +4237,7 @@
         "leverage", "history-import", "live-risk-sizing", "live-risk-percent",
         "live-daily-limit", "live-daily-percent", "live-loss-streak", "live-max-losses",
         "live-trailing-stop", "live-breakeven", "live-higher-timeframe-filter",
+        "live-range-relaxed", "live-confidence-inclusive",
         "live-module-support-resistance", "live-module-divergence",
         "live-module-patterns", "live-module-volume", "live-module-risk-reward"
       ].forEach((id) => { $(id).disabled = !canControl; });
@@ -4318,6 +4381,11 @@
           riskReward: $("bt-module-risk-reward").checked
         }),
         regimeFilter: $("bt-regime-filter").checked,
+        strategyConfig: normalizeStrategyConfig({
+          allowThreeOfFourRangeSetup: $("bt-range-relaxed").checked,
+          allowEqualConfidence: $("bt-confidence-inclusive").checked
+        }),
+        disableRangingTrades: $("bt-disable-ranging").checked,
         capLeverage: $("bt-leverage-cap").checked,
         slippageRate: numberFrom("bt-slippage", 0, 2) / 100,
         fundingRate: numberFrom("bt-funding", -2, 2) / 100,
@@ -4966,6 +5034,8 @@
           higherTimeframeInterval: higherInterval,
           higherTimeframeTrend: getHigherTimeframeTrendAt(higherSnapshots, higherInterval, closedAt),
           higherTimeframeFilter: config.settings.higherTimeframeFilter,
+          strategyConfig: config.strategyConfig,
+          disableRangingTrades: config.disableRangingTrades,
           analysisModules: config.modules,
           signalThreshold: parameters.signalThreshold,
           adxMinimum: parameters.adxMinimum,
@@ -6239,6 +6309,7 @@
         symbol,
         asOfTime: closedAt,
         higherTimeframeFilter: settings.higherTimeframeFilter,
+        strategyConfig: settings.strategyConfig,
         analysisModules: settings.analysisModules,
         effectiveLeverage: Math.min(paperState ? paperState.leverage : 1, maxEffectiveLeverage)
       });
@@ -6624,7 +6695,8 @@
     [
       "live-risk-sizing", "live-risk-percent", "live-daily-limit", "live-daily-percent",
       "live-loss-streak", "live-max-losses", "live-trailing-stop", "live-breakeven",
-      "live-higher-timeframe-filter", "live-module-support-resistance",
+      "live-higher-timeframe-filter", "live-range-relaxed", "live-confidence-inclusive",
+      "live-module-support-resistance",
       "live-module-divergence", "live-module-patterns", "live-module-volume",
       "live-module-risk-reward"
     ].forEach((id) => {
