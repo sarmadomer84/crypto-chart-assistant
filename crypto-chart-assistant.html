@@ -3947,6 +3947,31 @@
       );
       assertTrue("Random baseline preserves the per-coin trade count",
         randomFixtureTrades.length === randomFixtureCoin.trades.length);
+      const randomScheduleCandles = Array.from({ length: 5000 }, (_, index) => ({
+        time: index * 60 * 60 * 1000, open: 100,
+        high: index % 10 === 0 ? 102 : 100.1,
+        low: index % 10 === 0 ? 98 : 99.9,
+        close: 100, volume: 1
+      }));
+      const randomScheduleCoin = {
+        symbol: "SCHEDULEUSDT",
+        trades: Array.from({ length: 98 }, () => ({
+          entryTime: 0, exitTime: 8.5 * 60 * 60 * 1000,
+          stopAtrMultiple: 1.5, targetAtrMultiple: 1.5
+        })),
+        dataset: {
+          history: randomScheduleCandles,
+          selectedCandles: [randomScheduleCandles[199]],
+          interval: "1h",
+          selectedLeverage: 1
+        }
+      };
+      const randomScheduleTrades = simulateRandomEntryTrades(
+        randomScheduleCoin, randomScheduleCoin.trades.length, randomFixtureConfig,
+        createSeededRandom(123), Array(randomScheduleCandles.length).fill(1), null
+      );
+      assertTrue("Random baseline spreads entries to preserve high trade counts",
+        randomScheduleTrades.length === randomScheduleCoin.trades.length);
       assertTrue("Pooled regime breakdown groups trades by regime",
         pooledBreakdownGroups(poolingSample, "regime").length === 2);
       assertTrue("Pooled exit breakdown groups trades by exit reason",
@@ -6411,8 +6436,10 @@
         if (nextSignalIndex > latestSignalIndex) {
           throw new Error(`Could not place the requested random trade count for ${coin.symbol}.`);
         }
-        const signalIndex = nextSignalIndex +
-          Math.floor(random() * (latestSignalIndex - nextSignalIndex + 1));
+        const availableSignalCount = latestSignalIndex - nextSignalIndex + 1;
+        const signalSlotWidth = Math.max(1,
+          Math.floor(availableSignalCount / (remainingTrades + 1)));
+        const signalIndex = nextSignalIndex + Math.floor(random() * signalSlotWidth);
         const atrValue = atrHistory[signalIndex];
         if (!Number.isFinite(atrValue) || atrValue <= 0) {
           nextSignalIndex = signalIndex + 1;
