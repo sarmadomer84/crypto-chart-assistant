@@ -516,9 +516,16 @@
           <button id="backtest-all-run" type="button" data-t="allCoinsRun"></button>
           <button id="backtest-random-baseline" class="secondary" type="button" data-t="randomBaseline" disabled></button>
           <button id="backtest-all-abort" class="secondary" type="button" data-t="allCoinsAbort" hidden></button>
+          <label>POOLED backtest strategy
+            <select id="backtest-pooled-strategy" dir="ltr">
+              <option value="existing">Existing strategy</option>
+              <option value="donchian-trend">Donchian trend (fixed rules)</option>
+            </select>
+          </label>
           <button id="backtest-ablation" class="secondary" type="button">Ablation test ـی ماژوولەکان</button>
           <button id="backtest-walkforward" class="secondary" type="button">Walk-forward · پشکنینی 70/30</button>
         </div>
+        <p class="muted">Donchian trend is a separate backtest-only strategy: 55-candle breakout, 20-candle close exit, ATR(14) × 3 trailing stop, 1% equity risk, and up to 20,000 latest closed 4h candles plus indicator warm-up per coin. It uses the fixed 2023-01-01 UTC development/OOS split; live strategy and bot behavior are unchanged.</p>
         <p class="muted">Walk-forward هەمان ماوە و تایم‌فریمی هەڵبژێردراو بەکاردێنێت: 70٪ی یەکەم بۆ تاقیکردنەوەی 81 ڕێکخستن لە BTC/ETH/SOL، و 30٪ی کۆتایی تەنها بۆ پشکنینی دەرەوەی نموونە. Grid: signal threshold <bdi dir="ltr">65/75/85%</bdi>، ATR stop <bdi dir="ltr">1/2/3×</bdi>، ATR target <bdi dir="ltr">1.5/2.5/4×</bdi>، و ADX minimum <bdi dir="ltr">15/22/30</bdi>. ڕێکخستنەکان لە IS بە تێکڕای گۆڕانی باڵانس هەڵدەبژێردرێن و هەمان ڕێکخستن بۆ OOS ـی هەموو سێ بازاڕ بەکاردێت؛ کەمتر لە 30 مامەڵە ئاگاداریی داتای کەم دەدات.</p>
         <div id="backtest-leverage-warning" class="risk-warning" role="alert" hidden>لیڤەریجی هەڵبژێردراو 20× یان زیاترە؛ جووڵەی بچووک دەتوانێت زیانی گەورە و لیکوییدبوونی خەیاڵی دروست بکات. سنووردارکردنی لیڤەریج لە 10× چالاکە مەگەر خۆت لە تاقیکردنەوەدا لایببەیت.</div>
         <details class="risk-settings" open>
@@ -641,6 +648,18 @@
           <h3 data-t="allCoinsTradeList"></h3>
           <button id="backtest-all-export" class="secondary" type="button" data-t="allCoinsExport"></button>
           <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-trade-head"></thead><tbody id="backtest-all-trades"></tbody></table></div>
+        </section>
+        <section id="backtest-donchian-results" class="backtest-side" hidden>
+          <h3>Donchian trend · fixed 4h run</h3>
+          <p id="backtest-donchian-summary" class="muted"></p>
+          <div class="table-wrap"><table class="trade-table"><thead id="backtest-donchian-summary-head"></thead><tbody id="backtest-donchian-summary-rows"></tbody></table></div>
+          <h4>Per coin · net PF</h4>
+          <div class="table-wrap"><table class="trade-table"><thead id="backtest-donchian-coin-head"></thead><tbody id="backtest-donchian-coin-rows"></tbody></table></div>
+          <h4>Per year · net PF</h4>
+          <div class="table-wrap"><table class="trade-table"><thead id="backtest-donchian-year-head"></thead><tbody id="backtest-donchian-year-rows"></tbody></table></div>
+          <h4>Seeded random-entry baseline · 200 iterations</h4>
+          <p id="backtest-donchian-baseline-status" class="muted" role="status" aria-live="polite"></p>
+          <div class="table-wrap"><table class="trade-table"><thead id="backtest-donchian-baseline-head"></thead><tbody id="backtest-donchian-baseline-rows"></tbody></table></div>
         </section>
         <section id="backtest-ablation-results" class="backtest-side" hidden>
           <h3>بەراوردی Ablation</h3>
@@ -868,6 +887,17 @@
     const maxEffectiveLeverage = 10;
     const maxBacktestCandles = 20000;
     const backtestPageSize = 1000;
+    const donchianTrendRules = Object.freeze({
+      breakoutLookback: 55,
+      exitLookback: 20,
+      atrPeriod: 14,
+      atrMultiple: 3,
+      riskPercent: 1,
+      leverage: 1,
+      slippageRate: 0.0003,
+      fundingRate: 0.0001,
+      splitTime: Date.UTC(2023, 0, 1)
+    });
     const confidenceRuleWindow = 30;
     const baseConfidenceThreshold = 75;
     const confidenceRuleThresholds = [75, 80, 85];
@@ -3821,6 +3851,219 @@
       })).sort((a, b) => b.stats.trades - a.stats.trades || a.label.localeCompare(b.label));
     }
 
+    function buildDonchianTrendIndicators(data) {
+      const indicators = {
+        atr: averageTrueRangeHistory(data, donchianTrendRules.atrPeriod),
+        priorHigh55: Array(data.length).fill(null),
+        priorLow55: Array(data.length).fill(null),
+        priorHigh20: Array(data.length).fill(null),
+        priorLow20: Array(data.length).fill(null)
+      };
+      for (let index = 0; index < data.length; index++) {
+        if (index >= donchianTrendRules.breakoutLookback) {
+          let high = -Infinity;
+          let low = Infinity;
+          for (let prior = index - donchianTrendRules.breakoutLookback; prior < index; prior++) {
+            high = Math.max(high, data[prior].high);
+            low = Math.min(low, data[prior].low);
+          }
+          indicators.priorHigh55[index] = high;
+          indicators.priorLow55[index] = low;
+        }
+        if (index >= donchianTrendRules.exitLookback) {
+          let high = -Infinity;
+          let low = Infinity;
+          for (let prior = index - donchianTrendRules.exitLookback; prior < index; prior++) {
+            high = Math.max(high, data[prior].high);
+            low = Math.min(low, data[prior].low);
+          }
+          indicators.priorHigh20[index] = high;
+          indicators.priorLow20[index] = low;
+        }
+      }
+      return indicators;
+    }
+
+    function getDonchianTrendSignal(data, indicators, index) {
+      if (index < donchianTrendRules.breakoutLookback) return null;
+      if (data[index].close > indicators.priorHigh55[index]) return "long";
+      if (data[index].close < indicators.priorLow55[index]) return "short";
+      return null;
+    }
+
+    function findDonchianStopExit(position, candle) {
+      const isLong = position.direction === "long";
+      if (isLong ? candle.open <= position.stop : candle.open >= position.stop) {
+        return { price: candle.open, reason: "stop" };
+      }
+      if (isLong ? candle.low <= position.stop : candle.high >= position.stop) {
+        return { price: position.stop, reason: "stop" };
+      }
+      return null;
+    }
+
+    function updateDonchianTrailingStop(position, candle, atrValue) {
+      if (position.direction === "long") {
+        position.highestClose = Math.max(position.highestClose, candle.close);
+        if (Number.isFinite(atrValue) && atrValue > 0) {
+          position.stop = Math.max(position.stop,
+            position.highestClose - donchianTrendRules.atrMultiple * atrValue);
+        }
+      } else {
+        position.lowestClose = Math.min(position.lowestClose, candle.close);
+        if (Number.isFinite(atrValue) && atrValue > 0) {
+          position.stop = Math.min(position.stop,
+            position.lowestClose + donchianTrendRules.atrMultiple * atrValue);
+        }
+      }
+    }
+
+    function simulateDonchianEntry(data, indicators, symbol, signalIndex, endIndex, equity, direction) {
+      const entryIndex = signalIndex + 1;
+      if (entryIndex >= endIndex) return null;
+      const atrValue = indicators.atr[signalIndex];
+      if (!Number.isFinite(atrValue) || atrValue <= 0 ||
+          !Number.isFinite(equity) || equity <= 0) return null;
+      const period = intervalMilliseconds["4h"];
+      const entryCandle = data[entryIndex];
+      const isLong = direction === "long";
+      const rawEntry = entryCandle.open;
+      const entryPrice = rawEntry * (isLong
+        ? 1 + donchianTrendRules.slippageRate : 1 - donchianTrendRules.slippageRate);
+      const initialRiskDistance = donchianTrendRules.atrMultiple * atrValue;
+      const stop = entryPrice + (isLong ? -initialRiskDistance : initialRiskDistance);
+      const riskCash = equity * donchianTrendRules.riskPercent / 100;
+      const quantity = Math.min(riskCash / initialRiskDistance, equity / entryPrice);
+      const notional = quantity * entryPrice;
+      if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(stop) || stop <= 0) {
+        return null;
+      }
+      const position = {
+        direction, entryPrice, preCostEntryPrice: rawEntry,
+        entryTime: entryCandle.time, entryFee: notional * feeRate,
+        notional, initialRiskDistance, riskCash, stop,
+        highestClose: entryCandle.close, lowestClose: entryCandle.close
+      };
+      let exitIndex = -1;
+      let triggerPrice = data[endIndex - 1].close;
+      let reason = "end-of-period";
+      for (let index = entryIndex; index < endIndex; index++) {
+        const candle = data[index];
+        const stopExit = findDonchianStopExit(position, candle);
+        if (stopExit) {
+          exitIndex = index;
+          triggerPrice = stopExit.price;
+          reason = stopExit.reason;
+          break;
+        }
+        const oppositeChannelExit = isLong
+          ? candle.close < indicators.priorLow20[index]
+          : candle.close > indicators.priorHigh20[index];
+        if (oppositeChannelExit) {
+          exitIndex = index;
+          triggerPrice = candle.close;
+          reason = "opposite-20-channel";
+          break;
+        }
+        updateDonchianTrailingStop(position, candle, indicators.atr[index]);
+      }
+      if (exitIndex < 0) exitIndex = endIndex - 1;
+      const exitCandle = data[exitIndex];
+      const exitTime = exitCandle.time + period;
+      const exitPrice = triggerPrice * (isLong
+        ? 1 - donchianTrendRules.slippageRate : 1 + donchianTrendRules.slippageRate);
+      const funding = backtestFundingCost({
+        direction, notional, entryTime: entryCandle.time
+      }, exitTime, donchianTrendRules.fundingRate);
+      const pnlDetails = calculatePositionPnl({
+        direction, quantity, entryPrice, entryFee: position.entryFee, margin: notional
+      }, exitPrice, funding);
+      const directionFactor = isLong ? 1 : -1;
+      const grossPnl = directionFactor * quantity * (triggerPrice - rawEntry);
+      const slippedPnl = directionFactor * quantity * (exitPrice - entryPrice);
+      const slippageCost = grossPnl - slippedPnl;
+      return {
+        trade: {
+          symbol, interval: "4h", direction, entryTime: entryCandle.time, exitTime,
+          entryPrice, exitPrice, grossPnl, slippageCost,
+          totalCosts: position.entryFee + pnlDetails.exitFee + slippageCost + funding,
+          pnl: pnlDetails.netPnl, initialRiskCash: riskCash,
+          reason, holdingBars: exitIndex - entryIndex + 1
+        },
+        exitIndex
+      };
+    }
+
+    function simulateDonchianSegment(coin, startIndex, endIndex, signal) {
+      const { history, indicators, symbol } = coin;
+      const trades = [];
+      let equity = startingCash;
+      let index = Math.max(donchianTrendRules.breakoutLookback, startIndex);
+      while (index < endIndex - 1) {
+        if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+        const direction = getDonchianTrendSignal(history, indicators, index);
+        if (!direction) {
+          index++;
+          continue;
+        }
+        const result = simulateDonchianEntry(
+          history, indicators, symbol, index, endIndex, equity, direction
+        );
+        if (!result) {
+          index++;
+          continue;
+        }
+        trades.push(result.trade);
+        equity += result.trade.pnl;
+        index = result.exitIndex;
+      }
+      return trades;
+    }
+
+    function simulateRandomDonchianSegment(
+      coin, actualTrades, startIndex, endIndex, random, signal
+    ) {
+      const tradeCount = actualTrades.length;
+      if (tradeCount === 0) return [];
+      const { history, indicators, symbol } = coin;
+      const averageHoldingBars = actualTrades.reduce((sum, trade) =>
+        sum + trade.holdingBars, 0) / actualTrades.length;
+      const reserveBarsPerTrade = Math.max(2, Math.ceil(averageHoldingBars) + 1);
+      const lastSignalIndex = endIndex - 2;
+      const trades = [];
+      let nextSignalIndex = Math.max(donchianTrendRules.breakoutLookback, startIndex);
+      let equity = startingCash;
+      while (trades.length < tradeCount) {
+        if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+        const remainingTrades = tradeCount - trades.length - 1;
+        const latestSignalIndex = lastSignalIndex - remainingTrades * reserveBarsPerTrade;
+        if (nextSignalIndex > latestSignalIndex) {
+          throw new Error(`Could not place the requested random trade count for ${symbol}.`);
+        }
+        const availableSignalCount = latestSignalIndex - nextSignalIndex + 1;
+        const signalSlotWidth = Math.max(1,
+          Math.floor(availableSignalCount / (remainingTrades + 1)));
+        const signalIndex = nextSignalIndex + Math.floor(random() * signalSlotWidth);
+        const atrValue = indicators.atr[signalIndex];
+        if (!Number.isFinite(atrValue) || atrValue <= 0) {
+          nextSignalIndex = signalIndex + 1;
+          continue;
+        }
+        const direction = random() < 0.5 ? "long" : "short";
+        const result = simulateDonchianEntry(
+          history, indicators, symbol, signalIndex, endIndex, equity, direction
+        );
+        if (!result) {
+          nextSignalIndex = signalIndex + 1;
+          continue;
+        }
+        trades.push(result.trade);
+        equity += result.trade.pnl;
+        nextSignalIndex = Math.max(signalIndex + 1, result.exitIndex);
+      }
+      return trades;
+    }
+
     function runSelfTests() {
       const failures = [];
       const assertNear = (name, actual, expected, tolerance = 1e-8) => {
@@ -3972,6 +4215,55 @@
       );
       assertTrue("Random baseline spreads entries to preserve high trade counts",
         randomScheduleTrades.length === randomScheduleCoin.trades.length);
+      const donchianFixture = Array.from({ length: 200 }, (_, index) => ({
+        time: index * 4 * 60 * 60 * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1
+      }));
+      const donchianIndicators = buildDonchianTrendIndicators(donchianFixture);
+      assertNear("Donchian breakout channel excludes the current candle",
+        donchianIndicators.priorHigh55[55], 101);
+      donchianFixture[55].close = 101;
+      assertTrue("Donchian signal requires a strict close beyond the prior channel",
+        getDonchianTrendSignal(donchianFixture, donchianIndicators, 55) === null);
+      donchianFixture[55].close = 101.01;
+      assertTrue("Donchian long signal triggers above the previous 55-candle high",
+        getDonchianTrendSignal(donchianFixture, donchianIndicators, 55) === "long");
+      const trailFixturePosition = {
+        direction: "long", stop: 90, highestClose: 100
+      };
+      updateDonchianTrailingStop(trailFixturePosition, { close: 110 }, 1);
+      assertNear("Donchian long trail advances to highest close minus 3 ATR",
+        trailFixturePosition.stop, 107);
+      updateDonchianTrailingStop(trailFixturePosition, { close: 105 }, 1);
+      assertNear("Donchian long trail never moves against the position",
+        trailFixturePosition.stop, 107);
+      donchianFixture[56].low = 93;
+      const stopFixtureIndicators = buildDonchianTrendIndicators(donchianFixture);
+      const donchianStopTrade = simulateDonchianEntry(
+        donchianFixture, stopFixtureIndicators, "TESTUSDT", 55, 60, startingCash, "long"
+      );
+      assertTrue("Donchian initial stop exits at the first touched 3 ATR stop",
+        donchianStopTrade && donchianStopTrade.trade.reason === "stop" &&
+        donchianStopTrade.exitIndex === 56 && donchianStopTrade.trade.pnl < 0);
+      const donchianBaselineCoin = {
+        symbol: "TESTUSDT",
+        splitIndex: 150,
+        developmentTrades: [{ holdingBars: 1 }],
+        outOfSampleTrades: [],
+        history: donchianFixture,
+        indicators: stopFixtureIndicators
+      };
+      const donchianRandomA = simulateRandomDonchianSegment(
+        donchianBaselineCoin, donchianBaselineCoin.developmentTrades,
+        55, 120, createSeededRandom(17), null
+      );
+      const donchianRandomB = simulateRandomDonchianSegment(
+        donchianBaselineCoin, donchianBaselineCoin.developmentTrades,
+        55, 120, createSeededRandom(17), null
+      );
+      assertTrue("Donchian random baseline preserves count and seeded entries",
+        donchianRandomA.length === 1 && donchianRandomB.length === 1 &&
+        donchianRandomA[0].entryTime === donchianRandomB[0].entryTime &&
+        donchianRandomA[0].direction === donchianRandomB[0].direction);
       assertTrue("Pooled regime breakdown groups trades by regime",
         pooledBreakdownGroups(poolingSample, "regime").length === 2);
       assertTrue("Pooled exit breakdown groups trades by exit reason",
@@ -4686,6 +4978,48 @@
         ...sorted.filter((candle) => candle.time < startTime),
         ...sorted.filter((candle) => candle.time >= startTime).slice(0, limit)
       ];
+    }
+
+    async function fetchMaximumBacktestCandles(symbol, interval, limit, signal) {
+      const period = intervalMilliseconds[interval];
+      const candlesByTime = new Map();
+      let cursor = Date.now() - 1;
+      let requests = 0;
+      while (candlesByTime.size < limit) {
+        if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+        const params = new URLSearchParams({
+          symbol,
+          interval,
+          endTime: String(cursor),
+          limit: String(backtestPageSize)
+        });
+        const rows = await fetchBinanceKlines(params, signal);
+        if (!rows.length) break;
+        rows.forEach((row) => {
+          if (!Array.isArray(row) || row.length < 6) return;
+          const candle = {
+            time: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
+            low: Number(row[3]), close: Number(row[4]), volume: Number(row[5])
+          };
+          if (Object.values(candle).every(Number.isFinite) && candle.open > 0 &&
+              candle.time + period <= Date.now()) {
+            candlesByTime.set(candle.time, candle);
+          }
+        });
+        const oldestOpenTime = Number(rows[0][0]);
+        if (!Number.isFinite(oldestOpenTime) || oldestOpenTime >= cursor) {
+          throw new Error(`Historical pagination stalled for ${symbol}.`);
+        }
+        cursor = oldestOpenTime - 1;
+        requests++;
+        $("backtest-status").textContent =
+          `Maximum 4h history · ${symbol} · ${Math.min(candlesByTime.size, limit)} / ${limit} candles · page ${requests}.`;
+        if (rows.length < backtestPageSize) break;
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      }
+      return Array.from(candlesByTime.values())
+        .sort((left, right) => left.time - right.time)
+        .slice(-limit);
     }
 
     function backtestFundingCost(position, timestamp, fundingRate) {
@@ -6266,6 +6600,100 @@
       ], quarterRows);
     }
 
+    function renderDonchianResults(result) {
+      const renderTable = (headId, rowsId, labels, rows) => {
+        const head = $(headId);
+        const body = $(rowsId);
+        head.replaceChildren();
+        body.replaceChildren();
+        const header = document.createElement("tr");
+        labels.forEach((label) => {
+          const cell = document.createElement("th");
+          cell.textContent = label;
+          header.append(cell);
+        });
+        head.append(header);
+        rows.forEach((values) => {
+          const row = document.createElement("tr");
+          values.forEach((value, index) => {
+            const cell = document.createElement(index === 0 ? "th" : "td");
+            if (index === 0) cell.scope = "row";
+            cell.textContent = value;
+            if (index > 0) {
+              cell.dir = "ltr";
+              cell.className = "bidi-ltr";
+            }
+            row.append(cell);
+          });
+          body.append(row);
+        });
+      };
+      const ratio = (value) => value === null ? "—"
+        : Number.isFinite(value) ? value.toFixed(2) : "∞";
+      const percent = (value) => value === null ? "—" : `${value.toFixed(2)}%`;
+      const money = (value) => value === null ? "—" : `${formatPrice(value)} USDT`;
+      const segments = [
+        ["DEVELOPMENT", result.developmentTrades],
+        ["OUT-OF-SAMPLE", result.outOfSampleTrades]
+      ];
+      renderTable("backtest-donchian-summary-head", "backtest-donchian-summary-rows", [
+        "Split", "Trades", "Win rate", "Average win (net)", "Average loss (net)",
+        "Net PF", "Gross PF", "Net expectancy", "Gross expectancy", "Max drawdown",
+        "Costs / gross winning profit"
+      ], segments.map(([label, trades]) => {
+        const stats = summarizeAllCoinTrades(trades, startingCash * result.coins.length);
+        return [
+          label, String(stats.trades), percent(stats.winRate), money(stats.averageWin),
+          money(stats.averageLoss), ratio(stats.profitFactor), ratio(stats.grossProfitFactor),
+          money(stats.expectancy), money(stats.grossExpectancy), percent(stats.maxDrawdown * 100),
+          percent(stats.costsPercentOfGrossProfit)
+        ];
+      }));
+      renderTable("backtest-donchian-coin-head", "backtest-donchian-coin-rows", [
+        "Coin", "Candles", "Actual UTC coverage", "Development trades", "Development net PF",
+        "OOS trades", "OOS net PF"
+      ], result.coins.map((coin) => {
+        const selectedCandles = coin.history.slice(coin.selectedStartIndex);
+        const from = new Date(selectedCandles[0].time).toISOString().slice(0, 10);
+        const to = new Date(coin.history[coin.history.length - 1].time).toISOString().slice(0, 10);
+        return [
+          coin.symbol, String(selectedCandles.length), `${from} → ${to}`,
+          String(coin.developmentTrades.length),
+          ratio(summarizeAllCoinTrades(coin.developmentTrades, startingCash).profitFactor),
+          String(coin.outOfSampleTrades.length),
+          ratio(summarizeAllCoinTrades(coin.outOfSampleTrades, startingCash).profitFactor)
+        ];
+      }));
+      const yearly = new Map();
+      result.coins.forEach((coin) => {
+        [
+          ["DEVELOPMENT", coin.developmentTrades],
+          ["OUT-OF-SAMPLE", coin.outOfSampleTrades]
+        ].forEach(([split, trades]) => trades.forEach((trade) => {
+          const year = new Date(trade.entryTime).getUTCFullYear();
+          const key = `${split}|${year}`;
+          if (!yearly.has(key)) yearly.set(key, []);
+          yearly.get(key).push(trade);
+        }));
+      });
+      const yearlyRows = Array.from(yearly, ([key, trades]) => {
+        const [split, year] = key.split("|");
+        const stats = summarizeAllCoinTrades(trades, startingCash * result.coins.length);
+        return [split, year, String(stats.trades), ratio(stats.profitFactor),
+          ratio(stats.grossProfitFactor)];
+      }).sort((left, right) => left[0].localeCompare(right[0]) ||
+        Number(left[1]) - Number(right[1]));
+      renderTable("backtest-donchian-year-head", "backtest-donchian-year-rows", [
+        "Split", "Entry year (UTC)", "Trades", "Net PF", "Gross PF"
+      ], yearlyRows);
+      $("backtest-donchian-summary").textContent =
+        `Fixed rules: breakout 55, exit 20, ATR(14) × 3, 1% equity risk, 1× leverage. ` +
+        `Up to ${maxBacktestCandles.toLocaleString("en-US")} latest closed 4h candles plus indicator warm-up per coin; ` +
+        `split at 2023-01-01 UTC by candle open time. Fee 0.05%/side, slippage 0.03%/side, ` +
+        `funding 0.01%/8h. Yearly PF is grouped by trade entry year (UTC).`;
+      $("backtest-donchian-results").hidden = false;
+    }
+
     function renderAllCoinBacktest(result) {
       const overallLabels = [T.allCoinsTrades, T.allCoinsWinRate, T.allCoinsBreakEven,
         T.allCoinsProfitFactor, T.allCoinsExpectancy, T.allCoinsDrawdown,
@@ -6556,6 +6984,11 @@
     }
 
     async function executeRandomEntryBaseline() {
+      if (allCoinBacktestResult &&
+          allCoinBacktestResult.strategy === "donchian-trend") {
+        await executeRandomDonchianBaseline();
+        return;
+      }
       if (!allCoinBacktestResult || backtestController) return;
       const controller = new AbortController();
       backtestController = controller;
@@ -6653,6 +7086,220 @@
       }
     }
 
+    async function runDonchianTrendBacktest(signal) {
+      const symbols = [
+        "BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT",
+        "SUIUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT"
+      ];
+      const coins = [];
+      for (let index = 0; index < symbols.length; index++) {
+        if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+        const symbol = symbols[index];
+        $("backtest-status").textContent =
+          `Donchian trend · fetching maximum 4h history · ${index + 1}/9 · ${symbol}.`;
+        const history = await fetchMaximumBacktestCandles(
+          symbol, "4h", maxBacktestCandles + donchianTrendRules.breakoutLookback, signal
+        );
+        if (history.length <= donchianTrendRules.breakoutLookback) {
+          throw new Error(`Not enough closed 4h history for ${symbol}.`);
+        }
+        const selectedStartIndex = Math.max(0, history.length - maxBacktestCandles);
+        const splitIndex = history.findIndex((candle) =>
+          candle.time >= donchianTrendRules.splitTime);
+        const coin = {
+          symbol,
+          history,
+          indicators: buildDonchianTrendIndicators(history),
+          splitIndex: splitIndex < 0 ? history.length : splitIndex,
+          selectedStartIndex,
+          developmentTrades: [],
+          outOfSampleTrades: []
+        };
+        coin.developmentTrades = simulateDonchianSegment(
+          coin, selectedStartIndex, Math.max(selectedStartIndex, coin.splitIndex), signal
+        );
+        coin.outOfSampleTrades = simulateDonchianSegment(
+          coin, Math.max(selectedStartIndex, coin.splitIndex), history.length, signal
+        );
+        coins.push(coin);
+        $("backtest-status").textContent =
+          `Donchian trend · ${symbol} done · ${history.length} candles · ` +
+          `${coin.developmentTrades.length} development / ${coin.outOfSampleTrades.length} OOS trades · ${index + 1}/9.`;
+      }
+      const developmentTrades = coins.flatMap((coin) => coin.developmentTrades);
+      const outOfSampleTrades = coins.flatMap((coin) => coin.outOfSampleTrades);
+      return {
+        strategy: "donchian-trend",
+        interval: "4h",
+        coins,
+        developmentTrades,
+        outOfSampleTrades,
+        trades: [...developmentTrades, ...outOfSampleTrades]
+      };
+    }
+
+    async function executeRandomDonchianBaseline() {
+      if (!allCoinBacktestResult || backtestController) return;
+      const controller = new AbortController();
+      backtestController = controller;
+      const status = $("backtest-status");
+      const abortButton = $("backtest-all-abort");
+      const runButton = $("backtest-all-run");
+      const randomButton = $("backtest-random-baseline");
+      const otherButtons = [
+        "backtest-run", "backtest-ablation", "backtest-walkforward", "guide-backtest-run"
+      ].map((id) => $(id));
+      randomButton.disabled = true;
+      runButton.disabled = true;
+      abortButton.hidden = false;
+      otherButtons.forEach((button) => { button.disabled = true; });
+      const result = allCoinBacktestResult;
+      const seedSource = [
+        result.strategy, result.interval, donchianTrendRules.splitTime,
+        ...result.coins.map((coin) =>
+          `${coin.symbol}:${coin.developmentTrades.length}:${coin.outOfSampleTrades.length}:` +
+          `${coin.history.length}:${coin.history[0].time}:${coin.history[coin.history.length - 1].time}`)
+      ].join("|");
+      const seed = hashRandomSeed(seedSource);
+      const distributions = { development: [], outOfSample: [] };
+      const baselineStatus = $("backtest-donchian-baseline-status");
+      $("backtest-donchian-baseline-head").replaceChildren();
+      $("backtest-donchian-baseline-rows").replaceChildren();
+      try {
+        for (let iteration = 0; iteration < 200; iteration++) {
+          if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+          const iterationTrades = { development: [], outOfSample: [] };
+          for (let coinIndex = 0; coinIndex < result.coins.length; coinIndex++) {
+            const coin = result.coins[coinIndex];
+            const segments = [
+              {
+                key: "development",
+                startIndex: coin.selectedStartIndex,
+                endIndex: Math.max(coin.selectedStartIndex, coin.splitIndex),
+                tradeCount: coin.developmentTrades.length
+              },
+              {
+                key: "outOfSample",
+                startIndex: Math.max(coin.selectedStartIndex, coin.splitIndex),
+                endIndex: coin.history.length,
+                tradeCount: coin.outOfSampleTrades.length
+              }
+            ];
+            for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
+              const segment = segments[segmentIndex];
+              let randomTrades = null;
+              let simulationError = null;
+              for (let attempt = 0; attempt < 20 && !randomTrades; attempt++) {
+                const random = createSeededRandom(seed ^
+                  Math.imul(iteration + 1, 0x9E3779B1) ^
+                  Math.imul(coinIndex + 1, 0x85EBCA6B) ^
+                  Math.imul(segmentIndex + 1, 0xC2B2AE35) ^ attempt);
+                try {
+                  randomTrades = simulateRandomDonchianSegment(
+                    coin, segment.key === "development"
+                      ? coin.developmentTrades : coin.outOfSampleTrades,
+                    segment.startIndex, segment.endIndex, random, controller.signal
+                  );
+                } catch (error) {
+                  if (error.name === "AbortError") throw error;
+                  if (!error.message.startsWith("Could not place the requested random trade count")) {
+                    throw error;
+                  }
+                  simulationError = error;
+                }
+              }
+              if (!randomTrades) {
+                throw new Error(`Could not complete 200-iteration baseline; ${simulationError.message}`);
+              }
+              if (randomTrades.length !== segment.tradeCount) {
+                throw new Error(`Random baseline trade count mismatch for ${coin.symbol}.`);
+              }
+              iterationTrades[segment.key].push(...randomTrades);
+            }
+          }
+          distributions.development.push(summarizeAllCoinTrades(
+            iterationTrades.development, startingCash * result.coins.length
+          ).profitFactor);
+          distributions.outOfSample.push(summarizeAllCoinTrades(
+            iterationTrades.outOfSample, startingCash * result.coins.length
+          ).profitFactor);
+          baselineStatus.textContent = `Donchian random baseline ${iteration + 1}/200 · seed ${seed}.`;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        const statsForDistribution = (split, actualTrades) => {
+          const valid = distributions[split].filter((value) => value !== null)
+            .sort((left, right) => left - right);
+          const realProfitFactor = summarizeAllCoinTrades(
+            actualTrades, startingCash * result.coins.length
+          ).profitFactor;
+          const less = valid.filter((value) => value < realProfitFactor).length;
+          const equal = valid.filter((value) => value === realProfitFactor).length;
+          return {
+            tradeCount: actualTrades.length,
+            p5: randomBaselineQuantile(valid, 0.05),
+            median: randomBaselineQuantile(valid, 0.5),
+            p95: randomBaselineQuantile(valid, 0.95),
+            percentileRank: realProfitFactor === null || !valid.length
+              ? null : (less + equal / 2) / valid.length * 100
+          };
+        };
+        const baselineRows = [
+          ["DEVELOPMENT", statsForDistribution("development", result.developmentTrades)],
+          ["OUT-OF-SAMPLE", statsForDistribution("outOfSample", result.outOfSampleTrades)]
+        ];
+        const head = $("backtest-donchian-baseline-head");
+        const header = document.createElement("tr");
+        ["Split", "Trades", "Random PF P5", "Random PF median", "Random PF P95",
+          "Real PF percentile"].forEach((label) => {
+          const cell = document.createElement("th");
+          cell.textContent = label;
+          header.append(cell);
+        });
+        head.replaceChildren(header);
+        const rows = $("backtest-donchian-baseline-rows");
+        rows.replaceChildren();
+        baselineRows.forEach(([split, stats]) => {
+          const row = document.createElement("tr");
+          const values = [
+            split, String(stats.tradeCount),
+            stats.p5 === null ? "—" : Number.isFinite(stats.p5) ? stats.p5.toFixed(2) : "∞",
+            stats.median === null ? "—" : Number.isFinite(stats.median) ? stats.median.toFixed(2) : "∞",
+            stats.p95 === null ? "—" : Number.isFinite(stats.p95) ? stats.p95.toFixed(2) : "∞",
+            stats.percentileRank === null ? "—" : `${stats.percentileRank.toFixed(1)}%`
+          ];
+          values.forEach((value, index) => {
+            const cell = document.createElement(index === 0 ? "th" : "td");
+            if (index === 0) cell.scope = "row";
+            cell.textContent = value;
+            if (index > 0) {
+              cell.dir = "ltr";
+              cell.className = "bidi-ltr";
+            }
+            row.append(cell);
+          });
+          rows.append(row);
+        });
+        baselineStatus.textContent =
+          `200 seeded iterations · seed ${seed} · entries/directions randomized · ` +
+          `each coin and split preserves its exact strategy trade count and Donchian exits.`;
+      } catch (error) {
+        if (error.name === "AbortError") {
+          baselineStatus.textContent = `NOT RUN: ${T.allCoinsAborted}`;
+        } else {
+          baselineStatus.textContent = `NOT RUN: ${error.message}`;
+          status.classList.add("error");
+        }
+      } finally {
+        if (backtestController === controller) {
+          backtestController = null;
+          randomButton.disabled = result.trades.length === 0;
+          runButton.disabled = false;
+          abortButton.hidden = true;
+          otherButtons.forEach((button) => { button.disabled = false; });
+        }
+      }
+    }
+
     async function executeAllCoinsBacktest() {
       const status = $("backtest-status");
       if (intervalSelect.value === "1m") {
@@ -6675,11 +7322,28 @@
       otherButtons.forEach((button) => { button.disabled = true; });
       status.classList.remove("error");
       $("backtest-all-results").hidden = true;
+      $("backtest-donchian-results").hidden = true;
       allCoinBacktestResult = null;
       $("backtest-random-baseline-status").textContent = "";
+      $("backtest-donchian-baseline-status").textContent = "";
       $("backtest-random-baseline-head").replaceChildren();
       $("backtest-random-baseline-rows").replaceChildren();
+      $("backtest-donchian-baseline-head").replaceChildren();
+      $("backtest-donchian-baseline-rows").replaceChildren();
       try {
+        if ($("backtest-pooled-strategy").value === "donchian-trend") {
+          if (intervalSelect.value !== "4h") {
+            throw new Error("Donchian trend is fixed to 4h; select the 4h chart interval. No variants were run.");
+          }
+          const donchianResult = await runDonchianTrendBacktest(controller.signal);
+          allCoinBacktestResult = donchianResult;
+          renderDonchianResults(donchianResult);
+          randomButton.disabled = donchianResult.trades.length === 0;
+          status.textContent =
+            `Donchian 4h complete · ${donchianResult.trades.length} trades · ` +
+            `${donchianResult.coins.length}/9 coins · fixed development/OOS split at 2023-01-01 UTC.`;
+          return;
+        }
         const config = getBacktestConfiguration();
         config.limit = Math.min(maxBacktestCandles, Math.max(1000, Number($("backtest-all-limit").value)));
         const symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "SUIUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT"];
