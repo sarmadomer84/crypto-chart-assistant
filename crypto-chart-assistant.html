@@ -514,6 +514,7 @@
           <button id="backtest-run" type="button">دەستپێکردنی تاقیکردنەوە</button>
           <label><span data-t="allCoinsLimit"></span><select id="backtest-all-limit" dir="ltr"><option value="1000">1,000</option><option value="2000">2,000</option><option value="5000">5,000</option><option value="10000">10,000</option><option value="20000" selected>20,000</option></select></label>
           <button id="backtest-all-run" type="button" data-t="allCoinsRun"></button>
+          <button id="backtest-random-baseline" class="secondary" type="button" data-t="randomBaseline" disabled></button>
           <button id="backtest-all-abort" class="secondary" type="button" data-t="allCoinsAbort" hidden></button>
           <button id="backtest-ablation" class="secondary" type="button">Ablation test ـی ماژوولەکان</button>
           <button id="backtest-walkforward" class="secondary" type="button">Walk-forward · پشکنینی 70/30</button>
@@ -613,8 +614,30 @@
           <h3 data-t="allCoinsResults"></h3>
           <p id="backtest-all-summary" class="muted"></p>
           <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-head"></thead><tbody id="backtest-all-rows"></tbody></table></div>
+          <section class="trade-statistics-group">
+            <h4 data-t="allCoinsGrossNet"></h4>
+            <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-cost-head"></thead><tbody id="backtest-all-cost-rows"></tbody></table></div>
+          </section>
+          <section class="trade-statistics-group">
+            <h4 data-t="allCoinsCoinPf"></h4>
+            <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-coin-pf-head"></thead><tbody id="backtest-all-coin-pf-rows"></tbody></table></div>
+          </section>
+          <section class="trade-statistics-group">
+            <h4 data-t="allCoinsCoverage"></h4>
+            <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-coverage-head"></thead><tbody id="backtest-all-coverage-rows"></tbody></table></div>
+          </section>
+          <section class="trade-statistics-group">
+            <h4 data-t="allCoinsQuarterlyPf"></h4>
+            <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-quarter-head"></thead><tbody id="backtest-all-quarter-rows"></tbody></table></div>
+          </section>
           <h3 data-t="allCoinsBreakdowns"></h3>
           <div id="backtest-all-breakdowns" class="trade-statistics-grid"></div>
+          <section class="trade-statistics-group">
+            <h4 data-t="randomBaseline"></h4>
+            <p class="muted">Entry candles and directions are randomized; each coin keeps its strategy trade count and ATR stop/target, fees, slippage, funding, and cooldown.</p>
+            <p id="backtest-random-baseline-status" class="muted" role="status" aria-live="polite"></p>
+            <div class="table-wrap"><table class="trade-table"><thead id="backtest-random-baseline-head"></thead><tbody id="backtest-random-baseline-rows"></tbody></table></div>
+          </section>
           <h3 data-t="allCoinsTradeList"></h3>
           <button id="backtest-all-export" class="secondary" type="button" data-t="allCoinsExport"></button>
           <div class="table-wrap"><table class="trade-table"><thead id="backtest-all-trade-head"></thead><tbody id="backtest-all-trades"></tbody></table></div>
@@ -725,7 +748,27 @@
       allCoinsNetPnl: "قازانج/زیانی پاک", allCoinsRMultiple: "R",
       allCoinsNoTrades: "هیچ مامەڵەیەک نەدۆزرایەوە"
       ,allCoinsError: "هەڵەی تاقیکردنەوە",
-      allCoinsCandles: "شەمعدان"
+      allCoinsCandles: "شەمعدان",
+      randomBaseline: "Random baseline · 200 iterations",
+      allCoinsGrossNet: "Gross vs net · POOLED, IS and OOS",
+      allCoinsGrossProfitFactor: "Gross profit factor",
+      allCoinsGrossExpectancy: "Gross expectancy / trade",
+      allCoinsTotalCosts: "Total costs",
+      allCoinsCostsPctGross: "Costs / gross winning profit",
+      allCoinsCoinPf: "Net profit factor by coin",
+      allCoinsProfitFactorShort: "Profit factor",
+      allCoinsCoverage: "Actual candle coverage per coin",
+      allCoinsCoverageCount: "Candles",
+      allCoinsCoverageFrom: "First candle (UTC)",
+      allCoinsCoverageTo: "Last candle (UTC)",
+      allCoinsQuarterlyPf: "POOLED net profit factor by UTC quarter",
+      allCoinsQuarter: "UTC quarter",
+      allCoinsBaselineTrades: "POOLED trades",
+      allCoinsBaselineMedian: "PF median",
+      allCoinsBaselineP5: "PF 5th percentile",
+      allCoinsBaselineP95: "PF 95th percentile",
+      allCoinsBaselineRank: "Real PF percentile rank",
+      allCoinsBaselineSeed: "Seed"
     });
     Object.freeze(T);
     function applyTranslations(root = document) {
@@ -3061,7 +3104,8 @@
       };
     }
 
-    function buildPaperPosition({ direction, symbol, interval, entryPrice, entryTime, equity,
+    function buildPaperPosition({ direction, symbol, interval, entryPrice,
+      preCostEntryPrice = entryPrice, entryTime, equity,
       selectedLeverage, atrValue, analysis, settings, capLeverage = true, slippageRate = 0,
       targetMultiple = 2, stopAtrMultiplier = null, targetAtrMultiplier = null }) {
       if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(equity) || equity <= 0) return null;
@@ -3108,11 +3152,13 @@
         notional,
         quantity,
         entryPrice,
+        preCostEntryPrice: Number.isFinite(preCostEntryPrice) ? preCostEntryPrice : entryPrice,
         entryTime,
         entryScore: analysis.score,
         entryTechnicalScore: analysis.technicalScore,
         entryConfidence: analysis.confidence,
         entrySnapshot,
+        initialAtrValue: atrValue,
         initialRiskDistance: stopDistance,
         riskCash: quantity * riskPerUnit,
         entryFee: notional * feeRate,
@@ -3714,6 +3760,12 @@
       const losses = trades.filter((trade) => trade.pnl < 0);
       const grossWins = wins.reduce((sum, trade) => sum + trade.pnl, 0);
       const grossLosses = Math.abs(losses.reduce((sum, trade) => sum + trade.pnl, 0));
+      const preCostPnls = trades.map((trade) =>
+        Number.isFinite(trade.grossPnl) ? trade.grossPnl : trade.pnl);
+      const preCostWins = preCostPnls.reduce((sum, pnl) => sum + Math.max(0, pnl), 0);
+      const preCostLosses = Math.abs(preCostPnls.reduce((sum, pnl) => sum + Math.min(0, pnl), 0));
+      const totalCosts = trades.reduce((sum, trade) =>
+        sum + (Number.isFinite(trade.totalCosts) ? trade.totalCosts : 0), 0);
       const averageWin = wins.length ? grossWins / wins.length : null;
       const averageLoss = losses.length ? grossLosses / losses.length : null;
       const payoffRatio = averageLoss !== null
@@ -3737,6 +3789,12 @@
         payoffRatio,
         profitFactor: grossLosses ? grossWins / grossLosses : wins.length ? Infinity : null,
         expectancy: trades.length ? trades.reduce((sum, trade) => sum + trade.pnl, 0) / trades.length : null,
+        grossProfitFactor: preCostLosses ? preCostWins / preCostLosses
+          : preCostWins ? Infinity : null,
+        grossExpectancy: trades.length
+          ? preCostPnls.reduce((sum, pnl) => sum + pnl, 0) / trades.length : null,
+        totalCosts,
+        costsPercentOfGrossProfit: preCostWins > 0 ? totalCosts / preCostWins * 100 : null,
         maxDrawdown,
         longCount: trades.filter((trade) => trade.direction === "long").length,
         shortCount: trades.filter((trade) => trade.direction === "short").length
@@ -3846,6 +3904,49 @@
       assertNear("All-coins pooling average win", pooledSampleStats.averageWin, 100);
       assertNear("All-coins pooling average loss", pooledSampleStats.averageLoss, 50);
       assertNear("All-coins pooling payoff ratio", pooledSampleStats.payoffRatio, 2);
+      const grossNetSample = [
+        { symbol: "BTCUSDT", exitTime: 2, pnl: 8, grossPnl: 12, totalCosts: 4 },
+        { symbol: "ETHUSDT", exitTime: 3, pnl: -12, grossPnl: -8, totalCosts: 4 }
+      ];
+      const grossNetStats = summarizeAllCoinTrades(grossNetSample, 200);
+      assertNear("Pooled gross profit factor excludes execution costs",
+        grossNetStats.grossProfitFactor, 1.5);
+      assertNear("Pooled gross expectancy excludes execution costs",
+        grossNetStats.grossExpectancy, 2);
+      assertNear("Pooled total costs include trade costs", grossNetStats.totalCosts, 8);
+      assertNear("Pooled costs are expressed as percent of gross winning profit",
+        grossNetStats.costsPercentOfGrossProfit, 200 / 3);
+      const randomA = createSeededRandom(42);
+      const randomB = createSeededRandom(42);
+      assertNear("Seeded random baseline repeats the same first draw", randomA(), randomB());
+      assertNear("Random baseline median interpolates even sample sizes",
+        randomBaselineQuantile([1, 2, 3, 4], 0.5), 2.5);
+      const randomFixtureCandles = Array.from({ length: 250 }, (_, index) => ({
+        time: index * 60 * 60 * 1000, open: 100, high: 102, low: 98, close: 100, volume: 1
+      }));
+      const randomFixtureCoin = {
+        symbol: "TESTUSDT",
+        trades: [{ entryTime: 0, exitTime: 60 * 60 * 1000,
+          stopAtrMultiple: 1.5, targetAtrMultiple: 1.5 }],
+        dataset: {
+          history: randomFixtureCandles,
+          selectedCandles: [randomFixtureCandles[199]],
+          interval: "1h",
+          selectedLeverage: 1
+        }
+      };
+      const randomFixtureConfig = {
+        settings: normalizeRiskSettings({}),
+        capLeverage: true,
+        slippageRate: 0.0003,
+        fundingRate: 0.0001
+      };
+      const randomFixtureTrades = simulateRandomEntryTrades(
+        randomFixtureCoin, 1, randomFixtureConfig, createSeededRandom(7),
+        Array(randomFixtureCandles.length).fill(1), null
+      );
+      assertTrue("Random baseline preserves the per-coin trade count",
+        randomFixtureTrades.length === randomFixtureCoin.trades.length);
       assertTrue("Pooled regime breakdown groups trades by regime",
         pooledBreakdownGroups(poolingSample, "regime").length === 2);
       assertTrue("Pooled exit breakdown groups trades by exit reason",
@@ -5085,6 +5186,13 @@
         const funding = backtestFundingCost(position, exitTime, config.fundingRate);
         const pnlDetails = calculatePositionPnl(position, exitPrice, funding);
         const { entryFee, exitFee, netPnl: pnl } = pnlDetails;
+        const directionFactor = isLong ? 1 : -1;
+        const grossPnl = directionFactor * position.quantity *
+          (triggerPrice - position.preCostEntryPrice);
+        const slippedPnl = directionFactor * position.quantity *
+          (exitPrice - position.entryPrice);
+        const slippageCost = grossPnl - slippedPnl;
+        const totalCosts = entryFee + exitFee + slippageCost + funding;
         simulationState.realizedPnl += pnl;
         sideRealized[position.direction] += pnl;
         recordRiskOutcome(simulationState, config.settings, pnl, exitTime);
@@ -5100,6 +5208,13 @@
           entryFee,
           exitFee,
           funding,
+          grossPnl,
+          slippageCost,
+          totalCosts,
+          stopAtrMultiple: position.initialAtrValue > 0
+            ? position.initialRiskDistance / position.initialAtrValue : null,
+          targetAtrMultiple: position.initialAtrValue > 0
+            ? Math.abs(position.target - position.entryPrice) / position.initialAtrValue : null,
           pnl,
           initialRiskCash: position.riskCash,
           reason,
@@ -5160,6 +5275,7 @@
               symbol,
               interval,
               entryPrice,
+              preCostEntryPrice: rawEntry,
               entryTime: candle.time,
               equity: Math.max(0, startingCash + simulationState.realizedPnl),
               selectedLeverage,
@@ -6036,6 +6152,95 @@
       });
     }
 
+    function renderPooledSupplementalTables(result) {
+      const renderTable = (headId, rowsId, labels, rows) => {
+        const head = $(headId);
+        const body = $(rowsId);
+        head.replaceChildren();
+        body.replaceChildren();
+        const header = document.createElement("tr");
+        labels.forEach((label) => {
+          const cell = document.createElement("th");
+          cell.textContent = label;
+          header.append(cell);
+        });
+        head.append(header);
+        rows.forEach((values) => {
+          const row = document.createElement("tr");
+          values.forEach((value, index) => {
+            const cell = document.createElement(index === 0 ? "th" : "td");
+            if (index === 0) cell.scope = "row";
+            cell.textContent = value;
+            if (index > 0) {
+              cell.dir = "ltr";
+              cell.className = "bidi-ltr";
+            }
+            row.append(cell);
+          });
+          body.append(row);
+        });
+      };
+      const pooledStats = summarizeAllCoinTrades(result.trades, startingCash * result.coins.length);
+      const isStats = summarizeAllCoinTrades(result.inSampleTrades, startingCash * result.coins.length);
+      const oosStats = summarizeAllCoinTrades(result.outOfSampleTrades, startingCash * result.coins.length);
+      const ratio = (value) => value === null ? "—"
+        : Number.isFinite(value) ? value.toFixed(2) : "∞";
+      const money = (value) => value === null ? "—" : `${formatPrice(value)} USDT`;
+      const percent = (value) => value === null ? "—" : `${value.toFixed(2)}%`;
+      renderTable("backtest-all-cost-head", "backtest-all-cost-rows", [
+        "Split", T.allCoinsProfitFactor, T.allCoinsExpectancy,
+        T.allCoinsGrossProfitFactor, T.allCoinsGrossExpectancy,
+        T.allCoinsTotalCosts, T.allCoinsCostsPctGross
+      ], [
+        ["POOLED", ratio(pooledStats.profitFactor), money(pooledStats.expectancy),
+          ratio(pooledStats.grossProfitFactor), money(pooledStats.grossExpectancy),
+          money(pooledStats.totalCosts), percent(pooledStats.costsPercentOfGrossProfit)],
+        [T.allCoinsIS, ratio(isStats.profitFactor), money(isStats.expectancy),
+          ratio(isStats.grossProfitFactor), money(isStats.grossExpectancy),
+          money(isStats.totalCosts), percent(isStats.costsPercentOfGrossProfit)],
+        [T.allCoinsOOS, ratio(oosStats.profitFactor), money(oosStats.expectancy),
+          ratio(oosStats.grossProfitFactor), money(oosStats.grossExpectancy),
+          money(oosStats.totalCosts), percent(oosStats.costsPercentOfGrossProfit)]
+      ]);
+
+      renderTable("backtest-all-coin-pf-head", "backtest-all-coin-pf-rows", [
+        T.allCoinsCoin, T.allCoinsTrades, T.allCoinsProfitFactorShort, T.allCoinsSample
+      ], result.coins.map((coin) => {
+        const stats = summarizeAllCoinTrades(coin.trades, startingCash);
+        return [coin.symbol, String(stats.trades), ratio(stats.profitFactor),
+          stats.trades < 30 ? T.allCoinsNotEnough : "—"];
+      }));
+
+      renderTable("backtest-all-coverage-head", "backtest-all-coverage-rows", [
+        T.allCoinsCoin, T.allCoinsCoverageCount, T.allCoinsCoverageFrom, T.allCoinsCoverageTo
+      ], result.coins.map((coin) => {
+        const candles = coin.dataset.selectedCandles;
+        const utc = (time) => new Date(time).toISOString().replace("T", " ").replace(".000Z", " UTC");
+        return [coin.symbol, String(candles.length),
+          candles.length ? utc(candles[0].time) : "—",
+          candles.length ? utc(candles[candles.length - 1].time) : "—"];
+      }));
+
+      const quarterly = new Map();
+      result.trades.forEach((trade) => {
+        if (!Number.isFinite(trade.exitTime)) return;
+        const date = new Date(trade.exitTime);
+        const year = date.getUTCFullYear();
+        const quarter = Math.floor(date.getUTCMonth() / 3) + 1;
+        const key = `${year}-Q${quarter}`;
+        if (!quarterly.has(key)) quarterly.set(key, []);
+        quarterly.get(key).push(trade);
+      });
+      const quarterRows = Array.from(quarterly, ([quarter, trades]) => {
+        const stats = summarizeAllCoinTrades(trades, startingCash * result.coins.length);
+        return [quarter, String(stats.trades), ratio(stats.profitFactor),
+          stats.trades < 30 ? T.allCoinsNotEnough : "—"];
+      }).sort((left, right) => left[0].localeCompare(right[0]));
+      renderTable("backtest-all-quarter-head", "backtest-all-quarter-rows", [
+        T.allCoinsQuarter, T.allCoinsTrades, T.allCoinsProfitFactorShort, T.allCoinsSample
+      ], quarterRows);
+    }
+
     function renderAllCoinBacktest(result) {
       const overallLabels = [T.allCoinsTrades, T.allCoinsWinRate, T.allCoinsBreakEven,
         T.allCoinsProfitFactor, T.allCoinsExpectancy, T.allCoinsDrawdown,
@@ -6099,6 +6304,7 @@
         `${result.config.strategyConfig.allowThreeOfFourRangeSetup ? "3/4 range" : "4/4 range"} · ` +
         `confidence ${result.config.strategyConfig.allowEqualConfidence ? ">=" : ">"}.`;
       renderPooledBreakdowns(result.trades);
+      renderPooledSupplementalTables(result);
       const tradeHead = $("backtest-all-trade-head");
       tradeHead.replaceChildren();
       const tradeHeader = document.createElement("tr");
@@ -6131,17 +6337,293 @@
 
     function exportAllCoinBacktestCsv() {
       if (!allCoinBacktestResult) return;
-      const columns = ["coin", "entry_time", "exit_time", "direction", "exit_reason", "net_pnl", "initial_risk_cash", "r_multiple"];
+      const columns = ["coin", "entry_time", "exit_time", "direction", "exit_reason", "gross_pnl",
+        "slippage_cost", "total_costs", "net_pnl", "initial_risk_cash", "r_multiple"];
       const escapeCsv = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
       const lines = [columns.map(escapeCsv).join(","), ...allCoinBacktestResult.trades.map((trade) =>
         [trade.symbol, new Date(trade.entryTime).toISOString(), new Date(trade.exitTime).toISOString(),
-          trade.direction, trade.reason, trade.pnl, trade.initialRiskCash, tradeRMultiple(trade)]
+          trade.direction, trade.reason, trade.grossPnl, trade.slippageCost, trade.totalCosts,
+          trade.pnl, trade.initialRiskCash, tradeRMultiple(trade)]
           .map(escapeCsv).join(","))];
       const blob = new Blob(["\uFEFF", lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url; link.download = "all-coins-backtest.csv"; link.click();
       URL.revokeObjectURL(url);
+    }
+
+    function createSeededRandom(seed) {
+      let state = seed >>> 0;
+      return () => {
+        state = (state + 0x6D2B79F5) >>> 0;
+        let value = state;
+        value = Math.imul(value ^ (value >>> 15), value | 1);
+        value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function hashRandomSeed(value) {
+      let hash = 2166136261;
+      for (let index = 0; index < value.length; index++) {
+        hash = Math.imul(hash ^ value.charCodeAt(index), 16777619);
+      }
+      return hash >>> 0 || 1;
+    }
+
+    function randomBaselineQuantile(sortedValues, probability) {
+      if (!sortedValues.length) return null;
+      const index = (sortedValues.length - 1) * probability;
+      const lower = Math.floor(index);
+      const upper = Math.ceil(index);
+      if (lower === upper) return sortedValues[lower];
+      const lowerValue = sortedValues[lower];
+      const upperValue = sortedValues[upper];
+      if (lowerValue === upperValue) return lowerValue;
+      if (!Number.isFinite(lowerValue) || !Number.isFinite(upperValue)) return Infinity;
+      return lowerValue + (upperValue - lowerValue) * (index - lower);
+    }
+
+    function simulateRandomEntryTrades(coin, tradeCount, config, random, atrHistory, signal) {
+      const { history, selectedCandles, interval, selectedLeverage } = coin.dataset;
+      const period = intervalMilliseconds[interval];
+      const firstSelectedIndex = history.findIndex((candle) =>
+        candle.time >= selectedCandles[0].time);
+      const lastSignalIndex = history.length - 2;
+      const prototypes = coin.trades.filter((trade) =>
+        Number.isFinite(trade.stopAtrMultiple) && trade.stopAtrMultiple > 0 &&
+        Number.isFinite(trade.targetAtrMultiple) && trade.targetAtrMultiple > 0);
+      if (prototypes.length < tradeCount) {
+        throw new Error(`Not enough strategy trades with ATR exits to model ${coin.symbol}.`);
+      }
+      const averageHoldingBars = coin.trades.reduce((sum, trade) =>
+        sum + Math.max(1, (trade.exitTime - trade.entryTime) / period), 0) /
+        Math.max(1, coin.trades.length);
+      const reserveBarsPerTrade = Math.max(3, Math.ceil(averageHoldingBars) + 2);
+      const trades = [];
+      let nextSignalIndex = Math.max(199, firstSelectedIndex);
+      let realizedPnl = 0;
+
+      while (trades.length < tradeCount) {
+        if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+        const remainingTrades = tradeCount - trades.length - 1;
+        const latestSignalIndex = lastSignalIndex - remainingTrades * reserveBarsPerTrade;
+        if (nextSignalIndex > latestSignalIndex) {
+          throw new Error(`Could not place the requested random trade count for ${coin.symbol}.`);
+        }
+        const signalIndex = nextSignalIndex +
+          Math.floor(random() * (latestSignalIndex - nextSignalIndex + 1));
+        const atrValue = atrHistory[signalIndex];
+        if (!Number.isFinite(atrValue) || atrValue <= 0) {
+          nextSignalIndex = signalIndex + 1;
+          continue;
+        }
+        const prototype = prototypes[Math.floor(random() * prototypes.length)];
+        const direction = random() < 0.5 ? "long" : "short";
+        const entryCandle = history[signalIndex + 1];
+        const rawEntry = entryCandle.open;
+        const entryPrice = rawEntry * (direction === "long"
+          ? 1 + config.slippageRate : 1 - config.slippageRate);
+        let position = buildPaperPosition({
+          direction,
+          symbol: coin.symbol,
+          interval,
+          entryPrice,
+          preCostEntryPrice: rawEntry,
+          entryTime: entryCandle.time,
+          equity: Math.max(0, startingCash + realizedPnl),
+          selectedLeverage,
+          atrValue,
+          analysis: { entrySnapshot: {}, regime: "random", score: 0, technicalScore: 0, confidence: 0 },
+          settings: config.settings,
+          capLeverage: config.capLeverage,
+          slippageRate: config.slippageRate,
+          stopAtrMultiplier: prototype.stopAtrMultiple,
+          targetAtrMultiplier: prototype.targetAtrMultiple
+        });
+        if (!position) {
+          nextSignalIndex = signalIndex + 1;
+          continue;
+        }
+
+        let exitIndex = -1;
+        let exitPrice = history[history.length - 1].close;
+        let exitReason = "کۆتایی داتای تاقیکردنەوە";
+        for (let index = signalIndex + 1; index < history.length; index++) {
+          if (signal && index % 256 === 0 && signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          const candle = history[index];
+          const exit = findPositionExit(position, candle);
+          if (exit) {
+            exitIndex = index;
+            exitPrice = exit.price;
+            exitReason = exit.reason;
+            break;
+          }
+          updateProtectiveStops(position, candle, atrHistory[index], config.settings);
+        }
+        if (exitIndex < 0) exitIndex = history.length - 1;
+        const exitCandle = history[exitIndex];
+        const slippedExit = exitPrice * (direction === "long"
+          ? 1 - config.slippageRate : 1 + config.slippageRate);
+        const funding = backtestFundingCost(position, exitCandle.time + period, config.fundingRate);
+        const pnlDetails = calculatePositionPnl(position, slippedExit, funding);
+        const directionFactor = direction === "long" ? 1 : -1;
+        const grossPnl = directionFactor * position.quantity *
+          (exitPrice - position.preCostEntryPrice);
+        const slippedPnl = directionFactor * position.quantity *
+          (slippedExit - position.entryPrice);
+        const slippageCost = grossPnl - slippedPnl;
+        const totalCosts = pnlDetails.entryFee + pnlDetails.exitFee + slippageCost + funding;
+        const pnl = pnlDetails.netPnl;
+        realizedPnl += pnl;
+        trades.push({
+          symbol: coin.symbol,
+          direction,
+          entryTime: entryCandle.time,
+          exitTime: exitCandle.time + period,
+          grossPnl,
+          slippageCost,
+          totalCosts,
+          pnl,
+          reason: exitReason
+        });
+        nextSignalIndex = exitIndex + 2;
+      }
+      return trades;
+    }
+
+    function renderRandomBaseline(result) {
+      const baselineHead = $("backtest-random-baseline-head");
+      const baselineRows = $("backtest-random-baseline-rows");
+      baselineHead.replaceChildren();
+      baselineRows.replaceChildren();
+      const labels = [
+        T.allCoinsBaselineTrades, T.allCoinsBaselineP5, T.allCoinsBaselineMedian,
+        T.allCoinsBaselineP95, T.allCoinsBaselineRank
+      ];
+      const header = document.createElement("tr");
+      labels.forEach((label) => {
+        const cell = document.createElement("th");
+        cell.textContent = label;
+        header.append(cell);
+      });
+      baselineHead.append(header);
+      const ratio = (value) => value === null ? "—"
+        : Number.isFinite(value) ? value.toFixed(2) : "∞";
+      const row = document.createElement("tr");
+      const values = [String(result.tradeCount), ratio(result.p5), ratio(result.median),
+        ratio(result.p95), result.percentileRank === null ? "—" : `${result.percentileRank.toFixed(1)}%`];
+      values.forEach((value) => {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        cell.dir = "ltr";
+        cell.className = "bidi-ltr";
+        row.append(cell);
+      });
+      baselineRows.append(row);
+      $("backtest-random-baseline-status").textContent =
+        `200 seeded iterations · seed ${result.seed} · same trade count per coin · percentile rank uses mid-ranks for ties.` +
+        (result.tradeCount < 30 ? ` ${T.allCoinsNotEnough}; baseline is not meaningful.` : "");
+    }
+
+    async function executeRandomEntryBaseline() {
+      if (!allCoinBacktestResult || backtestController) return;
+      const controller = new AbortController();
+      backtestController = controller;
+      const status = $("backtest-status");
+      const abortButton = $("backtest-all-abort");
+      const runButton = $("backtest-all-run");
+      const randomButton = $("backtest-random-baseline");
+      const otherButtons = ["backtest-run", "backtest-ablation", "backtest-walkforward", "guide-backtest-run"]
+        .map((id) => $(id));
+      randomButton.disabled = true;
+      runButton.disabled = true;
+      abortButton.hidden = false;
+      otherButtons.forEach((button) => { button.disabled = true; });
+      const result = allCoinBacktestResult;
+      const seedSource = [
+        result.interval, result.config.limit,
+        ...result.coins.map((coin) =>
+          `${coin.symbol}:${coin.trades.length}:${coin.dataset.selectedCandles[coin.dataset.selectedCandles.length - 1].time}`)
+      ].join("|");
+      const seed = hashRandomSeed(seedSource);
+      const distribution = [];
+      const randomCoinData = result.coins.map((coin) => ({
+        coin,
+        atrHistory: averageTrueRangeHistory(coin.dataset.history)
+      }));
+      const statusLine = $("backtest-random-baseline-status");
+      $("backtest-random-baseline-head").replaceChildren();
+      $("backtest-random-baseline-rows").replaceChildren();
+      try {
+        for (let iteration = 0; iteration < 200; iteration++) {
+          if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+          const iterationTrades = [];
+          for (let coinIndex = 0; coinIndex < randomCoinData.length; coinIndex++) {
+            const { coin, atrHistory } = randomCoinData[coinIndex];
+            let randomTrades = null;
+            let simulationError = null;
+            for (let attempt = 0; attempt < 20 && !randomTrades; attempt++) {
+              const random = createSeededRandom(seed ^ Math.imul(iteration + 1, 0x9E3779B1) ^
+                Math.imul(coinIndex + 1, 0x85EBCA6B) ^ attempt);
+              try {
+                randomTrades = simulateRandomEntryTrades(
+                  coin, coin.trades.length, result.config, random, atrHistory, controller.signal
+                );
+              } catch (error) {
+                if (error.name === "AbortError") throw error;
+                if (!error.message.startsWith("Could not place the requested random trade count")) {
+                  throw error;
+                }
+                simulationError = error;
+              }
+            }
+            if (!randomTrades) {
+              throw new Error(`Random baseline failed after 20 deterministic attempts: ${simulationError.message}`);
+            }
+            if (randomTrades.length !== coin.trades.length) {
+              throw new Error(`Random baseline trade count mismatch for ${coin.symbol}.`);
+            }
+            iterationTrades.push(...randomTrades);
+          }
+          distribution.push(summarizeAllCoinTrades(iterationTrades,
+            startingCash * result.coins.length).profitFactor);
+          statusLine.textContent = `Random baseline ${iteration + 1}/200 · seed ${seed}.`;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        const valid = distribution.filter((value) => value !== null).sort((a, b) => a - b);
+        const realProfitFactor = summarizeAllCoinTrades(result.trades,
+          startingCash * result.coins.length).profitFactor;
+        const less = valid.filter((value) => value < realProfitFactor).length;
+        const equal = valid.filter((value) => value === realProfitFactor).length;
+        const percentileRank = realProfitFactor === null || !valid.length ? null
+          : (less + equal / 2) / valid.length * 100;
+        renderRandomBaseline({
+          tradeCount: result.trades.length,
+          seed,
+          p5: randomBaselineQuantile(valid, 0.05),
+          median: randomBaselineQuantile(valid, 0.5),
+          p95: randomBaselineQuantile(valid, 0.95),
+          percentileRank
+        });
+      } catch (error) {
+        if (error.name === "AbortError") {
+          statusLine.textContent = T.allCoinsAborted;
+        } else {
+          statusLine.textContent = `${T.allCoinsError}: ${error.message}`;
+          status.classList.add("error");
+        }
+      } finally {
+        if (backtestController === controller) {
+          backtestController = null;
+          randomButton.disabled = false;
+          runButton.disabled = false;
+          abortButton.hidden = true;
+          otherButtons.forEach((button) => { button.disabled = false; });
+        }
+      }
     }
 
     async function executeAllCoinsBacktest() {
@@ -6156,13 +6638,20 @@
       backtestController = controller;
       const runButton = $("backtest-all-run");
       const abortButton = $("backtest-all-abort");
-      const otherButtons = ["backtest-run", "backtest-ablation", "backtest-walkforward", "guide-backtest-run"]
+      const randomButton = $("backtest-random-baseline");
+      const otherButtons = ["backtest-run", "backtest-ablation", "backtest-walkforward",
+        "guide-backtest-run", "backtest-random-baseline"]
         .map((id) => $(id));
       runButton.disabled = true;
+      randomButton.disabled = true;
       abortButton.hidden = false;
       otherButtons.forEach((button) => { button.disabled = true; });
       status.classList.remove("error");
       $("backtest-all-results").hidden = true;
+      allCoinBacktestResult = null;
+      $("backtest-random-baseline-status").textContent = "";
+      $("backtest-random-baseline-head").replaceChildren();
+      $("backtest-random-baseline-rows").replaceChildren();
       try {
         const config = getBacktestConfiguration();
         config.limit = Math.min(maxBacktestCandles, Math.max(1000, Number($("backtest-all-limit").value)));
@@ -6192,19 +6681,20 @@
           pooledTrades.push(...full.trades);
           inSampleTrades.push(...inSample.trades);
           outOfSampleTrades.push(...outOfSample.trades);
-          coinRows.push({ symbol, trades: full.trades });
+          coinRows.push({ symbol, trades: full.trades, dataset });
         }
         allCoinBacktestResult = {
           coins: coinRows,
           trades: pooledTrades,
-          config: {
-            strategyConfig: config.strategyConfig,
-            disableRangingTrades: config.disableRangingTrades
-          },
+          inSampleTrades,
+          outOfSampleTrades,
+          config,
+          interval: intervalSelect.value,
           inSampleStats: summarizeAllCoinTrades(inSampleTrades, startingCash * symbols.length),
           outOfSampleStats: summarizeAllCoinTrades(outOfSampleTrades, startingCash * symbols.length)
         };
         renderAllCoinBacktest(allCoinBacktestResult);
+        randomButton.disabled = false;
         status.textContent = `${T.allCoinsCompleted}: ${T.allCoinsPooledCount} ${pooledTrades.length} · ${symbols.length}/9.`;
       } catch (error) {
         if (error.name === "AbortError") status.textContent = T.allCoinsAborted;
@@ -6214,6 +6704,7 @@
           runButton.disabled = false;
           abortButton.hidden = true;
           otherButtons.forEach((button) => { button.disabled = false; });
+          randomButton.disabled = !allCoinBacktestResult;
           backtestController = null;
         }
       }
@@ -6937,6 +7428,7 @@
     });
     $("backtest-run").addEventListener("click", runHistoricalBacktest);
     $("backtest-all-run").addEventListener("click", executeAllCoinsBacktest);
+    $("backtest-random-baseline").addEventListener("click", executeRandomEntryBaseline);
     $("backtest-all-abort").addEventListener("click", () => {
       if (backtestController) backtestController.abort();
     });
