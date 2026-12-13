@@ -652,6 +652,7 @@
         <section id="backtest-donchian-results" class="backtest-side" hidden>
           <h3>Donchian trend · fixed 4h run</h3>
           <p id="backtest-donchian-summary" class="muted"></p>
+          <button id="backtest-donchian-export-oos" class="secondary" type="button">Export pooled OOS equity as CSV</button>
           <div class="table-wrap"><table class="trade-table"><thead id="backtest-donchian-summary-head"></thead><tbody id="backtest-donchian-summary-rows"></tbody></table></div>
           <h4>Per coin · net PF</h4>
           <div class="table-wrap"><table class="trade-table"><thead id="backtest-donchian-coin-head"></thead><tbody id="backtest-donchian-coin-rows"></tbody></table></div>
@@ -897,6 +898,11 @@
       slippageRate: 0.0003,
       fundingRate: 0.0001,
       splitTime: Date.UTC(2023, 0, 1)
+    });
+    const donchianExecutionCosts = Object.freeze({
+      feeRate,
+      slippageRate: donchianTrendRules.slippageRate,
+      fundingRate: donchianTrendRules.fundingRate
     });
     const confidenceRuleWindow = 30;
     const baseConfidenceThreshold = 75;
@@ -3851,29 +3857,29 @@
       })).sort((a, b) => b.stats.trades - a.stats.trades || a.label.localeCompare(b.label));
     }
 
-    function buildDonchianTrendIndicators(data) {
+    function buildDonchianTrendIndicators(data, rules = donchianTrendRules) {
       const indicators = {
-        atr: averageTrueRangeHistory(data, donchianTrendRules.atrPeriod),
+        atr: averageTrueRangeHistory(data, rules.atrPeriod),
         priorHigh55: Array(data.length).fill(null),
         priorLow55: Array(data.length).fill(null),
         priorHigh20: Array(data.length).fill(null),
         priorLow20: Array(data.length).fill(null)
       };
       for (let index = 0; index < data.length; index++) {
-        if (index >= donchianTrendRules.breakoutLookback) {
+        if (index >= rules.breakoutLookback) {
           let high = -Infinity;
           let low = Infinity;
-          for (let prior = index - donchianTrendRules.breakoutLookback; prior < index; prior++) {
+          for (let prior = index - rules.breakoutLookback; prior < index; prior++) {
             high = Math.max(high, data[prior].high);
             low = Math.min(low, data[prior].low);
           }
           indicators.priorHigh55[index] = high;
           indicators.priorLow55[index] = low;
         }
-        if (index >= donchianTrendRules.exitLookback) {
+        if (index >= rules.exitLookback) {
           let high = -Infinity;
           let low = Infinity;
-          for (let prior = index - donchianTrendRules.exitLookback; prior < index; prior++) {
+          for (let prior = index - rules.exitLookback; prior < index; prior++) {
             high = Math.max(high, data[prior].high);
             low = Math.min(low, data[prior].low);
           }
@@ -3884,8 +3890,8 @@
       return indicators;
     }
 
-    function getDonchianTrendSignal(data, indicators, index) {
-      if (index < donchianTrendRules.breakoutLookback) return null;
+    function getDonchianTrendSignal(data, indicators, index, rules = donchianTrendRules) {
+      if (index < rules.breakoutLookback) return null;
       if (data[index].close > indicators.priorHigh55[index]) return "long";
       if (data[index].close < indicators.priorLow55[index]) return "short";
       return null;
@@ -3902,37 +3908,40 @@
       return null;
     }
 
-    function updateDonchianTrailingStop(position, candle, atrValue) {
+    function updateDonchianTrailingStop(position, candle, atrValue, rules = donchianTrendRules) {
       if (position.direction === "long") {
         position.highestClose = Math.max(position.highestClose, candle.close);
         if (Number.isFinite(atrValue) && atrValue > 0) {
           position.stop = Math.max(position.stop,
-            position.highestClose - donchianTrendRules.atrMultiple * atrValue);
+            position.highestClose - rules.atrMultiple * atrValue);
         }
       } else {
         position.lowestClose = Math.min(position.lowestClose, candle.close);
         if (Number.isFinite(atrValue) && atrValue > 0) {
           position.stop = Math.min(position.stop,
-            position.lowestClose + donchianTrendRules.atrMultiple * atrValue);
+            position.lowestClose + rules.atrMultiple * atrValue);
         }
       }
     }
 
-    function simulateDonchianEntry(data, indicators, symbol, signalIndex, endIndex, equity, direction) {
+    function simulateDonchianEntry(
+      data, indicators, symbol, signalIndex, endIndex, equity, direction,
+      rules = donchianTrendRules, costs = donchianExecutionCosts, interval = "4h"
+    ) {
       const entryIndex = signalIndex + 1;
       if (entryIndex >= endIndex) return null;
       const atrValue = indicators.atr[signalIndex];
       if (!Number.isFinite(atrValue) || atrValue <= 0 ||
           !Number.isFinite(equity) || equity <= 0) return null;
-      const period = intervalMilliseconds["4h"];
+      const period = intervalMilliseconds[interval];
       const entryCandle = data[entryIndex];
       const isLong = direction === "long";
       const rawEntry = entryCandle.open;
       const entryPrice = rawEntry * (isLong
-        ? 1 + donchianTrendRules.slippageRate : 1 - donchianTrendRules.slippageRate);
-      const initialRiskDistance = donchianTrendRules.atrMultiple * atrValue;
+        ? 1 + costs.slippageRate : 1 - costs.slippageRate);
+      const initialRiskDistance = rules.atrMultiple * atrValue;
       const stop = entryPrice + (isLong ? -initialRiskDistance : initialRiskDistance);
-      const riskCash = equity * donchianTrendRules.riskPercent / 100;
+      const riskCash = equity * rules.riskPercent / 100;
       const quantity = Math.min(riskCash / initialRiskDistance, equity / entryPrice);
       const notional = quantity * entryPrice;
       if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(stop) || stop <= 0) {
@@ -3940,7 +3949,7 @@
       }
       const position = {
         direction, entryPrice, preCostEntryPrice: rawEntry,
-        entryTime: entryCandle.time, entryFee: notional * feeRate,
+        entryTime: entryCandle.time, entryFee: notional * costs.feeRate,
         notional, initialRiskDistance, riskCash, stop,
         highestClose: entryCandle.close, lowestClose: entryCandle.close
       };
@@ -3965,49 +3974,52 @@
           reason = "opposite-20-channel";
           break;
         }
-        updateDonchianTrailingStop(position, candle, indicators.atr[index]);
+        updateDonchianTrailingStop(position, candle, indicators.atr[index], rules);
       }
       if (exitIndex < 0) exitIndex = endIndex - 1;
       const exitCandle = data[exitIndex];
       const exitTime = exitCandle.time + period;
       const exitPrice = triggerPrice * (isLong
-        ? 1 - donchianTrendRules.slippageRate : 1 + donchianTrendRules.slippageRate);
+        ? 1 - costs.slippageRate : 1 + costs.slippageRate);
       const funding = backtestFundingCost({
         direction, notional, entryTime: entryCandle.time
-      }, exitTime, donchianTrendRules.fundingRate);
-      const pnlDetails = calculatePositionPnl({
-        direction, quantity, entryPrice, entryFee: position.entryFee, margin: notional
-      }, exitPrice, funding);
+      }, exitTime, costs.fundingRate);
+      const exitFee = quantity * exitPrice * costs.feeRate;
       const directionFactor = isLong ? 1 : -1;
       const grossPnl = directionFactor * quantity * (triggerPrice - rawEntry);
       const slippedPnl = directionFactor * quantity * (exitPrice - entryPrice);
       const slippageCost = grossPnl - slippedPnl;
+      const netPnl = Math.max(-notional,
+        directionFactor * quantity * (exitPrice - entryPrice) -
+        position.entryFee - exitFee - funding);
       return {
         trade: {
-          symbol, interval: "4h", direction, entryTime: entryCandle.time, exitTime,
+          symbol, interval, direction, entryTime: entryCandle.time, exitTime,
           entryPrice, exitPrice, grossPnl, slippageCost,
-          totalCosts: position.entryFee + pnlDetails.exitFee + slippageCost + funding,
-          pnl: pnlDetails.netPnl, initialRiskCash: riskCash,
+          totalCosts: position.entryFee + exitFee + slippageCost + funding,
+          pnl: netPnl, initialRiskCash: riskCash,
           reason, holdingBars: exitIndex - entryIndex + 1
         },
         exitIndex
       };
     }
 
-    function simulateDonchianSegment(coin, startIndex, endIndex, signal) {
-      const { history, indicators, symbol } = coin;
+    function simulateDonchianSegment(
+      coin, startIndex, endIndex, signal, rules = donchianTrendRules, costs = donchianExecutionCosts
+    ) {
+      const { history, indicators, symbol, interval = "4h" } = coin;
       const trades = [];
       let equity = startingCash;
-      let index = Math.max(donchianTrendRules.breakoutLookback, startIndex);
+      let index = Math.max(rules.breakoutLookback, startIndex);
       while (index < endIndex - 1) {
         if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
-        const direction = getDonchianTrendSignal(history, indicators, index);
+        const direction = getDonchianTrendSignal(history, indicators, index, rules);
         if (!direction) {
           index++;
           continue;
         }
         const result = simulateDonchianEntry(
-          history, indicators, symbol, index, endIndex, equity, direction
+          history, indicators, symbol, index, endIndex, equity, direction, rules, costs, interval
         );
         if (!result) {
           index++;
@@ -4021,17 +4033,18 @@
     }
 
     function simulateRandomDonchianSegment(
-      coin, actualTrades, startIndex, endIndex, random, signal
+      coin, actualTrades, startIndex, endIndex, random, signal,
+      rules = donchianTrendRules, costs = donchianExecutionCosts
     ) {
       const tradeCount = actualTrades.length;
       if (tradeCount === 0) return [];
-      const { history, indicators, symbol } = coin;
+      const { history, indicators, symbol, interval = "4h" } = coin;
       const averageHoldingBars = actualTrades.reduce((sum, trade) =>
         sum + trade.holdingBars, 0) / actualTrades.length;
       const reserveBarsPerTrade = Math.max(2, Math.ceil(averageHoldingBars) + 1);
       const lastSignalIndex = endIndex - 2;
       const trades = [];
-      let nextSignalIndex = Math.max(donchianTrendRules.breakoutLookback, startIndex);
+      let nextSignalIndex = Math.max(rules.breakoutLookback, startIndex);
       let equity = startingCash;
       while (trades.length < tradeCount) {
         if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
@@ -4051,7 +4064,7 @@
         }
         const direction = random() < 0.5 ? "long" : "short";
         const result = simulateDonchianEntry(
-          history, indicators, symbol, signalIndex, endIndex, equity, direction
+          history, indicators, symbol, signalIndex, endIndex, equity, direction, rules, costs, interval
         );
         if (!result) {
           nextSignalIndex = signalIndex + 1;
@@ -4218,6 +4231,7 @@
       const donchianFixture = Array.from({ length: 200 }, (_, index) => ({
         time: index * 4 * 60 * 60 * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1
       }));
+      donchianFixture[55].high = 200;
       const donchianIndicators = buildDonchianTrendIndicators(donchianFixture);
       assertNear("Donchian breakout channel excludes the current candle",
         donchianIndicators.priorHigh55[55], 101);
@@ -4236,20 +4250,50 @@
       updateDonchianTrailingStop(trailFixturePosition, { close: 105 }, 1);
       assertNear("Donchian long trail never moves against the position",
         trailFixturePosition.stop, 107);
-      donchianFixture[56].low = 93;
-      const stopFixtureIndicators = buildDonchianTrendIndicators(donchianFixture);
+      const stopFixtureCandles = donchianFixture.map((candle) => ({ ...candle }));
+      stopFixtureCandles[55].high = 101.01;
+      stopFixtureCandles[56].low = 93;
+      const stopFixtureIndicators = buildDonchianTrendIndicators(stopFixtureCandles);
       const donchianStopTrade = simulateDonchianEntry(
-        donchianFixture, stopFixtureIndicators, "TESTUSDT", 55, 60, startingCash, "long"
+        stopFixtureCandles, stopFixtureIndicators, "TESTUSDT", 55, 60, startingCash, "long"
       );
       assertTrue("Donchian initial stop exits at the first touched 3 ATR stop",
         donchianStopTrade && donchianStopTrade.trade.reason === "stop" &&
         donchianStopTrade.exitIndex === 56 && donchianStopTrade.trade.pnl < 0);
+      assertNear("Donchian entry fills at the next candle open plus slippage",
+        donchianStopTrade.trade.entryPrice, 100 * (1 + donchianTrendRules.slippageRate));
+      const gapLongExit = findDonchianStopExit(
+        { direction: "long", stop: 95 },
+        { open: 90, high: 92, low: 88, close: 90 }
+      );
+      const gapShortExit = findDonchianStopExit(
+        { direction: "short", stop: 105 },
+        { open: 110, high: 112, low: 108, close: 110 }
+      );
+      assertTrue("Donchian long stop gaps fill at the candle open",
+        gapLongExit && gapLongExit.price === 90);
+      assertTrue("Donchian short stop gaps fill at the candle open",
+        gapShortExit && gapShortExit.price === 110);
+      const delayedTrailCandles = Array.from({ length: 80 }, (_, index) => ({
+        time: index * 4 * 60 * 60 * 1000,
+        open: 100, high: 101, low: 99, close: 100, volume: 1
+      }));
+      delayedTrailCandles[56] = {
+        ...delayedTrailCandles[56], high: 110, low: 99, close: 110
+      };
+      const delayedTrailIndicators = buildDonchianTrendIndicators(delayedTrailCandles);
+      const delayedTrailTrade = simulateDonchianEntry(
+        delayedTrailCandles, delayedTrailIndicators, "TESTUSDT", 55, 70, startingCash, "long"
+      );
+      assertTrue("Donchian trailing stop set at candle close first applies to the next candle",
+        delayedTrailTrade && delayedTrailTrade.exitIndex === 57 &&
+        delayedTrailTrade.trade.exitPrice < delayedTrailTrade.trade.entryPrice);
       const donchianBaselineCoin = {
         symbol: "TESTUSDT",
         splitIndex: 150,
         developmentTrades: [{ holdingBars: 1 }],
         outOfSampleTrades: [],
-        history: donchianFixture,
+        history: stopFixtureCandles,
         indicators: stopFixtureIndicators
       };
       const donchianRandomA = simulateRandomDonchianSegment(
@@ -5013,7 +5057,7 @@
         cursor = oldestOpenTime - 1;
         requests++;
         $("backtest-status").textContent =
-          `Maximum 4h history · ${symbol} · ${Math.min(candlesByTime.size, limit)} / ${limit} candles · page ${requests}.`;
+          `Maximum ${interval} history · ${symbol} · ${Math.min(candlesByTime.size, limit)} / ${limit} candles · page ${requests}.`;
         if (rows.length < backtestPageSize) break;
         await new Promise((resolve) => setTimeout(resolve, 120));
       }
@@ -6694,6 +6738,43 @@
       $("backtest-donchian-results").hidden = false;
     }
 
+    function exportDonchianOosEquityCsv() {
+      if (!allCoinBacktestResult ||
+          allCoinBacktestResult.strategy !== "donchian-trend") return;
+      const sorted = allCoinBacktestResult.outOfSampleTrades.slice()
+        .sort((left, right) => left.exitTime - right.exitTime);
+      const rows = [[
+        new Date(donchianTrendRules.splitTime).toISOString(),
+        startingCash * allCoinBacktestResult.coins.length, 0
+      ]];
+      let equity = startingCash * allCoinBacktestResult.coins.length;
+      let peak = equity;
+      for (let index = 0; index < sorted.length;) {
+        const exitTime = sorted[index].exitTime;
+        let change = 0;
+        while (index < sorted.length && sorted[index].exitTime === exitTime) {
+          change += sorted[index].pnl;
+          index++;
+        }
+        equity += change;
+        peak = Math.max(peak, equity);
+        const drawdown = peak > 0 ? (peak - equity) / peak * 100 : 0;
+        rows.push([new Date(exitTime).toISOString(), equity, drawdown]);
+      }
+      const csv = [
+        ["timestamp_utc", "pooled_realized_equity_usdt", "drawdown_pct"],
+        ...rows
+      ].map((row) => row.map((value) =>
+        `"${String(value).replaceAll('"', '""')}"`).join(",")).join("\r\n");
+      const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "donchian-4h-oos-pooled-equity.csv";
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+
     function renderAllCoinBacktest(result) {
       const overallLabels = [T.allCoinsTrades, T.allCoinsWinRate, T.allCoinsBreakEven,
         T.allCoinsProfitFactor, T.allCoinsExpectancy, T.allCoinsDrawdown,
@@ -7086,7 +7167,9 @@
       }
     }
 
-    async function runDonchianTrendBacktest(signal) {
+    async function runDonchianTrendBacktest(
+      signal, interval = "4h", rules = donchianTrendRules, costs = donchianExecutionCosts
+    ) {
       const symbols = [
         "BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT",
         "SUIUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT"
@@ -7096,30 +7179,33 @@
         if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
         const symbol = symbols[index];
         $("backtest-status").textContent =
-          `Donchian trend · fetching maximum 4h history · ${index + 1}/9 · ${symbol}.`;
+          `Donchian trend · fetching maximum ${interval} history · ${index + 1}/9 · ${symbol}.`;
         const history = await fetchMaximumBacktestCandles(
-          symbol, "4h", maxBacktestCandles + donchianTrendRules.breakoutLookback, signal
+          symbol, interval, maxBacktestCandles + rules.breakoutLookback, signal
         );
-        if (history.length <= donchianTrendRules.breakoutLookback) {
-          throw new Error(`Not enough closed 4h history for ${symbol}.`);
+        if (history.length <= rules.breakoutLookback) {
+          throw new Error(`Not enough closed ${interval} history for ${symbol}.`);
         }
         const selectedStartIndex = Math.max(0, history.length - maxBacktestCandles);
         const splitIndex = history.findIndex((candle) =>
-          candle.time >= donchianTrendRules.splitTime);
+          candle.time >= rules.splitTime);
         const coin = {
           symbol,
+          interval,
           history,
-          indicators: buildDonchianTrendIndicators(history),
+          indicators: buildDonchianTrendIndicators(history, rules),
           splitIndex: splitIndex < 0 ? history.length : splitIndex,
           selectedStartIndex,
           developmentTrades: [],
           outOfSampleTrades: []
         };
         coin.developmentTrades = simulateDonchianSegment(
-          coin, selectedStartIndex, Math.max(selectedStartIndex, coin.splitIndex), signal
+          coin, selectedStartIndex, Math.max(selectedStartIndex, coin.splitIndex), signal,
+          rules, costs
         );
         coin.outOfSampleTrades = simulateDonchianSegment(
-          coin, Math.max(selectedStartIndex, coin.splitIndex), history.length, signal
+          coin, Math.max(selectedStartIndex, coin.splitIndex), history.length, signal,
+          rules, costs
         );
         coins.push(coin);
         $("backtest-status").textContent =
@@ -7130,7 +7216,9 @@
       const outOfSampleTrades = coins.flatMap((coin) => coin.outOfSampleTrades);
       return {
         strategy: "donchian-trend",
-        interval: "4h",
+        interval,
+        rules,
+        costs,
         coins,
         developmentTrades,
         outOfSampleTrades,
@@ -8124,6 +8212,7 @@
       if (backtestController) backtestController.abort();
     });
     $("backtest-all-export").addEventListener("click", exportAllCoinBacktestCsv);
+    $("backtest-donchian-export-oos").addEventListener("click", exportDonchianOosEquityCsv);
     $("backtest-ablation").addEventListener("click", runBacktestAblation);
     $("backtest-walkforward").addEventListener("click", executeWalkForwardValidation);
     $("guide-backtest-run").addEventListener("click", executeGuideBacktests);
