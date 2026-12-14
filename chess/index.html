@@ -134,6 +134,7 @@
     .player-name { font-weight: 700; }
     .player-detail { margin-left: auto; color: var(--muted); font-size: 12px; }
     .board-wrap {
+      position: relative;
       overflow: hidden;
       border: 5px solid #2a332a;
       border-radius: 8px;
@@ -212,6 +213,86 @@
     }
     .square.dark .coordinate { color: #f4f0e2c9; }
     .check-square { box-shadow: inset 0 0 0 100px #d2453b88; }
+    .checkmate-square {
+      background: radial-gradient(circle, #f08069 0%, #bd4137 72%, #914039 100%) !important;
+      animation: mate-square-pulse 750ms ease-in-out infinite alternate;
+    }
+    .checkmate-square .piece {
+      filter: drop-shadow(0 0 6px #fff2bd) drop-shadow(0 0 15px #f04e38);
+      animation: mate-king-pulse 750ms ease-in-out infinite alternate;
+    }
+    .stalemate-king {
+      box-shadow: inset 0 0 0 4px #f2ce72, inset 0 0 24px #f2ce7280;
+    }
+    @keyframes mate-square-pulse { to { filter: brightness(1.25); } }
+    @keyframes mate-king-pulse { to { filter: drop-shadow(0 0 11px #fff2bd) drop-shadow(0 0 21px #f04e38); } }
+    .board-result {
+      position: absolute;
+      z-index: 5;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 18px;
+      background: #10150ec9;
+      text-align: center;
+      pointer-events: none;
+    }
+    .board-result.hidden { display: none; }
+    .board-result-card {
+      width: min(100%, 290px);
+      padding: 17px 20px;
+      border: 1px solid #d6bc7790;
+      border-radius: 15px;
+      background: #1b211deF;
+      box-shadow: 0 12px 40px #0009;
+    }
+    .board-result-title { display: block; color: #f0d283; font-size: clamp(18px, 4vw, 26px); font-weight: 850; letter-spacing: .1em; }
+    .board-result-detail { display: block; margin-top: 3px; color: var(--text); font-size: 13px; }
+    .history-controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin: 13px auto 0;
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: #151a16;
+    }
+    .history-button {
+      display: grid;
+      width: 42px;
+      height: 38px;
+      place-items: center;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      background: var(--panel-raised);
+      color: #e9eee4;
+      cursor: pointer;
+      font-size: 18px;
+      font-weight: 750;
+    }
+    .history-button:hover:not(:disabled) { border-color: #697d5e; background: #303b2e; }
+    .history-button.play { background: #819974; color: #142012; }
+    .history-button:disabled { opacity: .38; cursor: not-allowed; }
+    .history-position {
+      min-width: 103px;
+      color: #d7ddcf;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+    }
+    .move-row {
+      width: 100%;
+      border: 1px solid transparent;
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+    }
+    .move-row:hover { border-color: #53614c; background: #b7cf9f18; }
+    .move-row.current { border-color: #8ba47c; background: #b7cf9f20; }
+    .move-row:focus-visible { outline: 2px solid #f6d782; outline-offset: 2px; }
     .rating-marker {
       position: absolute;
       z-index: 2;
@@ -359,6 +440,12 @@
       .level-control { gap: 6px; }
       .new-game { padding: 0 10px; }
       .side-section { padding: 16px; }
+      .history-controls { gap: 5px; padding: 6px; }
+      .history-button { width: 38px; height: 36px; }
+      .history-position { min-width: 88px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .checkmate-square, .checkmate-square .piece { animation: none; }
     }
   </style>
 </head>
@@ -388,7 +475,23 @@
           <span class="player-name">Bot</span>
           <span class="player-detail" id="botPlayerRating">Estimated 300 Elo</span>
         </div>
-        <div class="board-wrap"><div class="board" id="board" role="grid" aria-label="Chess board"></div></div>
+        <div class="board-wrap">
+          <div class="board" id="board" role="grid" aria-label="Chess board"></div>
+          <div class="board-result hidden" id="boardResult" role="status" aria-live="polite">
+            <div class="board-result-card">
+              <strong class="board-result-title" id="boardResultTitle"></strong>
+              <span class="board-result-detail" id="boardResultDetail"></span>
+            </div>
+          </div>
+        </div>
+        <div class="history-controls" role="group" aria-label="Move history">
+          <button class="history-button" id="historyStart" type="button" aria-label="Go to start" title="Go to start">|◀</button>
+          <button class="history-button" id="historyBack" type="button" aria-label="Previous move" title="Previous move">◀</button>
+          <button class="history-button play" id="historyPlay" type="button" aria-label="Play move history" title="Play move history">▶</button>
+          <button class="history-button" id="historyForward" type="button" aria-label="Next move" title="Next move">▶</button>
+          <button class="history-button" id="historyEnd" type="button" aria-label="Go to latest move" title="Go to latest move">▶|</button>
+          <span class="history-position" id="historyPosition" aria-live="polite">Move 0 / 0</span>
+        </div>
         <div class="player-label" style="margin: 11px 0 0">
           <span class="avatar" aria-hidden="true">♙</span>
           <span class="player-name">You</span>
@@ -472,6 +575,9 @@
       let lastMove = null;
       let thinking = false;
       let moveRecords = [];
+      let historyPly = 0;
+      let historyTimer = null;
+      let gameGeneration = 0;
       let counts = { w: {}, b: {} };
       let reviewMarkers = { w: null, b: null };
       let dragState = null;
@@ -501,11 +607,45 @@
         return piece.color + piece.type.toUpperCase();
       }
 
+      function gameAtPly(ply) {
+        const viewGame = new Chess();
+        for (let index = 0; index < ply; index += 1) {
+          if (!viewGame.move(moveRecords[index].san)) {
+            throw new Error("Could not replay move " + (index + 1) + " from the game history.");
+          }
+        }
+        return viewGame;
+      }
+
+      function setBoardResult(viewGame) {
+        const overlay = $("boardResult");
+        if (viewGame.in_checkmate()) {
+          const winner = viewGame.turn() === "w" ? "Black wins" : "White wins";
+          $("boardResultTitle").textContent = "CHECKMATE";
+          $("boardResultDetail").textContent = winner + " · move " + Math.ceil(historyPly / 2);
+          overlay.classList.remove("hidden");
+        } else if (viewGame.in_stalemate()) {
+          $("boardResultTitle").textContent = "STALEMATE";
+          $("boardResultDetail").textContent = "Draw · neither king can move";
+          overlay.classList.remove("hidden");
+        } else {
+          overlay.classList.add("hidden");
+          $("boardResultTitle").textContent = "";
+          $("boardResultDetail").textContent = "";
+        }
+      }
+
       function drawBoard() {
         const squares = [];
-        const position = game.board();
-        const checkedKing = game.in_check() ? game.board().flatMap((rank, row) =>
-          rank.map((piece, file) => piece && piece.type === "k" && piece.color === game.turn() ? squareName(file, row) : null)
+        const viewGame = gameAtPly(historyPly);
+        const position = viewGame.board();
+        const isCheckmate = viewGame.in_checkmate();
+        const isStalemate = viewGame.in_stalemate();
+        const kings = position.flatMap((rank, row) =>
+          rank.map((piece, file) => piece && piece.type === "k" ? squareName(file, row) : null)
+        ).filter(Boolean);
+        const checkedKing = viewGame.in_check() ? position.flatMap((rank, row) =>
+          rank.map((piece, file) => piece && piece.type === "k" && piece.color === viewGame.turn() ? squareName(file, row) : null)
         ).find(Boolean) : null;
         for (let row = 0; row < 8; row += 1) {
           for (let file = 0; file < 8; file += 1) {
@@ -520,6 +660,8 @@
             if (selectedSquare === name) square.classList.add("selected");
             if (lastMove && (lastMove.from === name || lastMove.to === name)) square.classList.add("last-move");
             if (checkedKing === name) square.classList.add("check-square");
+            if (isCheckmate && checkedKing === name) square.classList.add("checkmate-square");
+            if (isStalemate && kings.includes(name)) square.classList.add("stalemate-king");
             if (legalMoves.some((move) => move.to === name)) {
               square.classList.add("legal");
               if (position[row][file]) square.classList.add("capture");
@@ -564,6 +706,7 @@
           }
         }
         boardEl.replaceChildren(...squares);
+        setBoardResult(viewGame);
       }
 
       function drawRatings() {
@@ -599,8 +742,12 @@
           moveListEl.appendChild(empty);
         }
         moveRecords.forEach((record, index) => {
-          const row = document.createElement("div");
-          row.className = "move-row" + (index === moveRecords.length - 1 ? " latest" : "");
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "move-row" + (index + 1 === historyPly ? " current" : index === moveRecords.length - 1 ? " latest" : "");
+          row.setAttribute("aria-label", "Review " + (record.color === "w" ? "White" : "Black") + " move " + (index + 1) + ": " + record.san);
+          if (index + 1 === historyPly) row.setAttribute("aria-current", "step");
+          row.addEventListener("click", () => setHistoryPly(index + 1));
           row.style.setProperty("--category", record.category.color);
           const number = document.createElement("span");
           number.className = "move-no";
@@ -618,21 +765,94 @@
           row.append(number, side, san, badge);
           moveListEl.appendChild(row);
         });
-        moveListEl.scrollTop = moveListEl.scrollHeight;
+        const currentMove = moveListEl.querySelector(".current");
+        if (currentMove) currentMove.scrollIntoView({ block: "nearest" });
+        else if (historyPly === moveRecords.length) moveListEl.scrollTop = moveListEl.scrollHeight;
         $("moveCount").textContent = moveRecords.length + (moveRecords.length === 1 ? " move played" : " moves played");
       }
 
+      function stopHistoryPlayback() {
+        if (historyTimer !== null) {
+          window.clearInterval(historyTimer);
+          historyTimer = null;
+        }
+        updateHistoryControls();
+      }
+
+      function updateHistoryControls() {
+        const atStart = historyPly === 0;
+        const atEnd = historyPly >= moveRecords.length;
+        $("historyStart").disabled = atStart || thinking;
+        $("historyBack").disabled = atStart || thinking;
+        $("historyForward").disabled = atEnd || thinking;
+        $("historyEnd").disabled = atEnd || thinking;
+        $("historyPlay").disabled = moveRecords.length === 0 || thinking;
+        $("historyPlay").textContent = historyTimer === null ? "▶" : "Ⅱ";
+        $("historyPlay").setAttribute("aria-label", historyTimer === null ? "Play move history" : "Pause move history");
+        $("historyPlay").title = historyTimer === null ? "Play move history" : "Pause move history";
+        $("historyPosition").textContent = "Move " + historyPly + " / " + moveRecords.length;
+      }
+
+      function setHistoryPly(ply, fromPlayback) {
+        if (!fromPlayback) stopHistoryPlayback();
+        historyPly = Math.max(0, Math.min(moveRecords.length, ply));
+        selectedSquare = null;
+        legalMoves = [];
+        updateBoardInfo();
+      }
+
+      function toggleHistoryPlayback() {
+        if (thinking || moveRecords.length === 0) return;
+        if (historyTimer !== null) {
+          stopHistoryPlayback();
+          return;
+        }
+        if (historyPly >= moveRecords.length) setHistoryPly(0);
+        historyTimer = window.setInterval(() => {
+          if (historyPly >= moveRecords.length) {
+            stopHistoryPlayback();
+            return;
+          }
+          historyPly += 1;
+          updateBoardInfo();
+          if (historyPly >= moveRecords.length) stopHistoryPlayback();
+        }, 850);
+        updateHistoryControls();
+      }
+
       function updateBoardInfo() {
-        $("moveNumber").textContent = String(Math.floor(game.history().length / 2) + 1);
-        $("turnText").textContent = game.game_over() ? "Game over" : thinking ? "Bot is thinking…" : game.turn() === "w" ? "Your turn" : "Bot's turn";
+        $("moveNumber").textContent = String(Math.floor(historyPly / 2) + 1);
+        const isReviewing = historyPly < moveRecords.length;
+        $("turnText").textContent = isReviewing
+          ? historyPly === 0 ? "Starting position" : "Reviewing history"
+          : game.game_over() ? "Game over" : thinking ? "Bot is thinking…" : game.turn() === "w" ? "Your turn" : "Bot's turn";
+        if (isReviewing) {
+          setStatus("Reviewing move " + historyPly + " of " + moveRecords.length + ". Return to the latest move to play.", "review");
+          $("statusHint").textContent = "Move history";
+        } else if (game.game_over()) {
+          setStatus(gameOverMessage(), "ended");
+          $("statusHint").textContent = "Game finished";
+        } else if (thinking) {
+          setStatus("The bot is thinking…", "thinking");
+          $("statusHint").textContent = "Game in progress";
+        } else {
+          setStatus(game.in_check() ? "Your king is in check — find a safe move." : "Your move. Take your time.");
+          $("statusHint").textContent = moveRecords.length ? "Game in progress" : "Ready when you are";
+        }
         $("levelValue").textContent = String(elo);
         $("ratingPillValue").textContent = String(elo);
         $("botPlayerRating").textContent = "Estimated " + elo + " Elo";
         $("levelDown").disabled = thinking || elo <= 300;
         $("levelUp").disabled = thinking || elo >= 2000;
+        const lastReviewedRecord = historyPly ? moveRecords[historyPly - 1] : null;
+        lastMove = lastReviewedRecord ? { from: lastReviewedRecord.from, to: lastReviewedRecord.to } : null;
+        reviewMarkers = lastReviewedRecord ? {
+          [lastReviewedRecord.color]: { square: lastReviewedRecord.to, category: lastReviewedRecord.category, color: lastReviewedRecord.color }
+        } : {};
         drawBoard();
         drawRatings();
         drawMoves();
+        updateHistoryControls();
       }
 
       function centerValue(file, row) {
@@ -642,6 +862,19 @@
       function evaluate(position) {
         let whiteScore = 0;
         const board = position.board();
+        const pawns = { w: [], b: [] };
+        const pawnFiles = { w: Array(8).fill(0), b: Array(8).fill(0) };
+        const bishops = { w: 0, b: 0 };
+        for (let row = 0; row < 8; row += 1) {
+          for (let file = 0; file < 8; file += 1) {
+            const piece = board[row][file];
+            if (piece && piece.type === "p") {
+              const advance = piece.color === "w" ? 6 - row : row - 1;
+              pawns[piece.color].push({ row, file, advance });
+              pawnFiles[piece.color][file] += 1;
+            }
+          }
+        }
         for (let row = 0; row < 8; row += 1) {
           for (let file = 0; file < 8; file += 1) {
             const piece = board[row][file];
@@ -650,41 +883,150 @@
             const advance = piece.color === "w" ? 6 - row : row - 1;
             const center = centerValue(file, row);
             let bonus = 0;
-            if (piece.type === "p") bonus = advance * 7 + center * 1.5;
+            if (piece.type === "p") {
+              bonus = advance * 7 + center * 1.5;
+            }
             if (piece.type === "n") bonus = center * 8;
-            if (piece.type === "b") bonus = center * 4;
+            if (piece.type === "b") {
+              bonus = center * 4;
+              bishops[piece.color] += 1;
+            }
             if (piece.type === "q") bonus = center * 1.5;
+            if (piece.type === "r") {
+              const friendlyPawns = pawnFiles[piece.color][file];
+              const enemy = piece.color === "w" ? "b" : "w";
+              const enemyPawns = pawnFiles[enemy][file];
+              if (!friendlyPawns && !enemyPawns) bonus += 18;
+              else if (!friendlyPawns) bonus += 8;
+              if ((piece.color === "w" && row === 1) || (piece.color === "b" && row === 6)) bonus += 18;
+            }
             if (piece.type === "k") bonus = -center * 3;
             whiteScore += sign * (pieceValue[piece.type] + bonus);
           }
+        }
+        for (const color of ["w", "b"]) {
+          const sign = color === "w" ? 1 : -1;
+          const enemy = color === "w" ? "b" : "w";
+          for (const pawn of pawns[color]) {
+            const isolated = (pawn.file === 0 || !pawnFiles[color][pawn.file - 1]) &&
+              (pawn.file === 7 || !pawnFiles[color][pawn.file + 1]);
+            if (isolated) whiteScore -= sign * 12;
+            if (pawnFiles[color][pawn.file] > 1) whiteScore -= sign * 16;
+            const passed = !pawns[enemy].some((enemyPawn) =>
+              Math.abs(enemyPawn.file - pawn.file) <= 1 &&
+              (color === "w" ? enemyPawn.row < pawn.row : enemyPawn.row > pawn.row)
+            );
+            if (passed) whiteScore += sign * (12 + pawn.advance * pawn.advance * 2);
+          }
+          if (bishops[color] >= 2) whiteScore += sign * 25;
         }
         const score = whiteScore;
         return position.turn() === "w" ? score : -score;
       }
 
-      function moveOrderValue(move) {
+      function moveOrderValue(move, preferredMove) {
+        if (preferredMove && moveKey(move) === preferredMove) return 1000000;
         let value = move.captured ? pieceValue[move.captured] * 10 - pieceValue[move.piece] : 0;
         if (move.promotion) value += pieceValue[move.promotion];
         if (move.flags && (move.flags.includes("k") || move.flags.includes("q"))) value += 30;
         return value;
       }
 
-      function orderedMoves(position) {
-        return position.moves({ verbose: true }).sort((a, b) => moveOrderValue(b) - moveOrderValue(a));
+      function orderedMoves(position, preferredMove) {
+        return position.moves({ verbose: true }).sort((a, b) =>
+          moveOrderValue(b, preferredMove) - moveOrderValue(a, preferredMove)
+        );
       }
 
-      function negamax(position, depth, alpha, beta, ply) {
-        const moves = orderedMoves(position);
-        if (!moves.length) return position.in_check() ? -100000 + ply : 0;
-        if (depth <= 0) return evaluate(position);
+      function createSearchContext(milliseconds, maxNodes) {
+        return {
+          nodes: 0,
+          deadline: performance.now() + milliseconds,
+          maxNodes,
+          stopped: false,
+          table: new Map()
+        };
+      }
+
+      function visitSearchNode(context) {
+        context.nodes += 1;
+        if (context.nodes > context.maxNodes ||
+            (context.nodes % 256 === 0 && performance.now() >= context.deadline)) {
+          context.stopped = true;
+          return false;
+        }
+        return true;
+      }
+
+      function scoreToTable(score, ply) {
+        if (score > 99000) return score + ply;
+        if (score < -99000) return score - ply;
+        return score;
+      }
+
+      function scoreFromTable(score, ply) {
+        if (score > 99000) return score - ply;
+        if (score < -99000) return score + ply;
+        return score;
+      }
+
+      function quiescence(position, alpha, beta, ply, remaining, context) {
+        if (!visitSearchNode(context)) return evaluate(position);
+        const inCheck = position.in_check();
+        const allMoves = orderedMoves(position);
+        if (!allMoves.length) return inCheck ? -100000 + ply : 0;
         let best = -Infinity;
+        if (!inCheck) {
+          best = evaluate(position);
+          if (best >= beta || remaining <= 0) return best;
+          if (best > alpha) alpha = best;
+        } else if (remaining <= 0) {
+          return evaluate(position);
+        }
+        const moves = inCheck ? allMoves : allMoves.filter((move) => move.captured || move.promotion);
         for (const move of moves) {
           position.move(move);
-          const score = -negamax(position, depth - 1, -beta, -alpha, ply + 1);
+          const score = -quiescence(position, -beta, -alpha, ply + 1, remaining - 1, context);
           position.undo();
           if (score > best) best = score;
           if (score > alpha) alpha = score;
-          if (alpha >= beta) break;
+          if (alpha >= beta || context.stopped) break;
+        }
+        return best;
+      }
+
+      function negamax(position, depth, alpha, beta, ply, context) {
+        if (!visitSearchNode(context)) return evaluate(position);
+        if (depth <= 0) return quiescence(position, alpha, beta, ply, 5, context);
+        const key = position.fen();
+        const originalAlpha = alpha;
+        const originalBeta = beta;
+        const cached = context.table.get(key);
+        if (cached && cached.depth >= depth) {
+          const cachedScore = scoreFromTable(cached.score, ply);
+          if (cached.flag === "exact") return cachedScore;
+          if (cached.flag === "lower") alpha = Math.max(alpha, cachedScore);
+          if (cached.flag === "upper") beta = Math.min(beta, cachedScore);
+          if (alpha >= beta) return cachedScore;
+        }
+        const moves = orderedMoves(position, cached && cached.move);
+        if (!moves.length) return position.in_check() ? -100000 + ply : 0;
+        let best = -Infinity;
+        let bestMove = null;
+        for (const move of moves) {
+          position.move(move);
+          const score = -negamax(position, depth - 1, -beta, -alpha, ply + 1, context);
+          position.undo();
+          if (score > best) {
+            best = score;
+            bestMove = moveKey(move);
+          }
+          if (score > alpha) alpha = score;
+          if (alpha >= beta || context.stopped) break;
+        }
+        if (!context.stopped && context.table.size < 50000) {
+          const flag = best <= originalAlpha ? "upper" : best >= originalBeta ? "lower" : "exact";
+          context.table.set(key, { depth, score: scoreToTable(best, ply), flag, move: bestMove });
         }
         return best;
       }
@@ -692,9 +1034,10 @@
       function scoreLegalMoves(position, depth) {
         const moves = orderedMoves(position);
         const scores = [];
+        const context = createSearchContext(120, 14000);
         for (const move of moves) {
           position.move(move);
-          const score = -negamax(position, depth - 1, -Infinity, Infinity, 1);
+          const score = -negamax(position, depth - 1, -Infinity, Infinity, 1, context);
           position.undo();
           scores.push({ move, score });
         }
@@ -702,41 +1045,70 @@
       }
 
       function engineDepth() {
-        if (elo <= 500) return 1;
-        if (elo <= 1300) return 2;
-        return 3;
+        if (elo <= 500) return 3;
+        if (elo <= 900) return 4;
+        if (elo <= 1500) return 5;
+        return 6;
       }
 
       function chooseBotMove(position) {
         const moves = orderedMoves(position);
         if (!moves.length) return null;
-        const depth = engineDepth();
-        let bestScore = -Infinity;
-        let alpha = -Infinity;
-        const scores = [];
-        for (const move of moves) {
-          position.move(move);
-          const score = -negamax(position, depth - 1, -Infinity, -alpha, 1);
-          position.undo();
-          scores.push({ move, score });
-          if (score > bestScore) bestScore = score;
-          if (score > alpha) alpha = score;
+        const context = createSearchContext(420, 48000);
+        let completedSearch = null;
+        for (let depth = 1; depth <= engineDepth(); depth += 1) {
+          const cached = context.table.get(position.fen());
+          const ordered = orderedMoves(position, cached && cached.move);
+          let alpha = -Infinity;
+          let bestScore = -Infinity;
+          let bestMoves = [];
+          const scores = [];
+          for (const move of ordered) {
+            const alphaBefore = alpha;
+            position.move(move);
+            const score = -negamax(position, depth - 1, -Infinity, -alphaBefore, 1, context);
+            position.undo();
+            if (context.stopped) break;
+            const bound = score <= alphaBefore ? "upper" : "exact";
+            scores.push({ move, score, bound });
+            if (score > bestScore) {
+              bestScore = score;
+              bestMoves = [move];
+            } else if (score === bestScore) {
+              bestMoves.push(move);
+            }
+            if (score > alpha) alpha = score;
+          }
+          if (context.stopped) break;
+          completedSearch = { bestScore, bestMoves, scores, depth };
         }
 
-        const temperature = Math.max(12, 410 - (elo - 300) * 0.36);
-        const blunderChance = Math.max(0.015, (1350 - elo) / 2300);
-        const blunderRange = Math.max(80, 1050 - (elo - 300) * 0.85);
-        let pool = scores;
-        if (Math.random() < blunderChance) {
-          const weaker = scores.filter((entry) => bestScore - entry.score > 45 && bestScore - entry.score <= blunderRange);
-          if (weaker.length) pool = weaker;
+        if (!completedSearch) {
+          const move = moves[Math.floor(Math.random() * Math.min(moves.length, 3))];
+          return { move, score: 0, scores: [], depth: 0, nodes: context.nodes };
         }
+
+        const slack = elo <= 500 ? 90 : elo <= 900 ? 55 : elo <= 1500 ? 25 : 8;
+        const exactCandidates = completedSearch.scores.filter((entry) =>
+          entry.bound === "exact" && completedSearch.bestScore - entry.score <= slack
+        );
+        const pool = exactCandidates.length ? exactCandidates : completedSearch.bestMoves.map((move) =>
+          completedSearch.scores.find((entry) => moveKey(entry.move) === moveKey(move))
+        ).filter(Boolean);
+        const temperature = elo <= 500 ? 22 : elo <= 900 ? 14 : elo <= 1500 ? 7 : 2;
         const pick = pool.reduce((best, entry) => {
           const random = Math.max(Number.EPSILON, Math.random());
           const utility = entry.score + temperature * -Math.log(-Math.log(random));
           return !best || utility > best.utility ? { move: entry.move, utility } : best;
         }, null);
-        return pick ? scores.find((entry) => moveKey(entry.move) === moveKey(pick.move)) : null;
+        const selected = pick ? completedSearch.scores.find((entry) => moveKey(entry.move) === moveKey(pick.move)) : null;
+        return selected ? {
+          move: selected.move,
+          score: selected.score,
+          scores: completedSearch.scores,
+          depth: completedSearch.depth,
+          nodes: context.nodes
+        } : null;
       }
 
       function findBookMove(move) {
@@ -772,14 +1144,16 @@
       function recordMove(move, color, moveScores, beforeScore) {
         const category = classifyMove(move, moveScores, beforeScore);
         counts[color][category.key] = (counts[color][category.key] || 0) + 1;
-        moveRecords.push({ color, san: move.san, category });
-        lastMove = { from: move.from, to: move.to };
-        Object.keys(reviewMarkers).forEach((side) => {
-          if (reviewMarkers[side] && (reviewMarkers[side].square === move.from || reviewMarkers[side].square === move.to)) {
-            reviewMarkers[side] = null;
-          }
+        const wasAtLiveEnd = historyPly === moveRecords.length;
+        moveRecords.push({
+          color,
+          san: move.san,
+          category,
+          from: move.from,
+          to: move.to,
+          promotion: move.promotion
         });
-        reviewMarkers[color] = { square: move.to, category, color };
+        if (wasAtLiveEnd) historyPly = moveRecords.length;
         return category;
       }
 
@@ -825,7 +1199,7 @@
       }
 
       function playMove(from, to) {
-        if (!selectedSquare || selectedSquare !== from) return false;
+        if (historyPly !== moveRecords.length || !selectedSquare || selectedSquare !== from) return false;
         const chosen = legalMoves.find((move) => move.to === to);
         if (!chosen) return false;
         const beforeScore = evaluate(game);
@@ -845,7 +1219,7 @@
           suppressClick = false;
           return;
         }
-        if (thinking || game.game_over() || game.turn() !== "w") return;
+        if (thinking || historyPly !== moveRecords.length || game.game_over() || game.turn() !== "w") return;
         const square = event.currentTarget.dataset.square;
         const piece = game.get(square);
         if (selectedSquare) {
@@ -863,7 +1237,7 @@
       }
 
       function onPointerDown(event) {
-        if (thinking || game.game_over() || game.turn() !== "w" || event.button !== 0) return;
+        if (thinking || historyPly !== moveRecords.length || game.game_over() || game.turn() !== "w" || event.button !== 0) return;
         const square = event.target.closest("[data-square]");
         if (!square) return;
         const name = square.dataset.square;
@@ -942,13 +1316,15 @@
         thinking = true;
         setStatus("The bot is thinking…", "thinking");
         updateBoardInfo();
-        window.setTimeout(botTurn, 80);
+        const generation = gameGeneration;
+        window.setTimeout(() => {
+          if (generation === gameGeneration) botTurn();
+        }, 80);
       }
 
       function botTurn() {
         try {
           const beforeScore = evaluate(game);
-          const review = scoreLegalMoves(game, 2);
           const selected = chooseBotMove(game);
           if (!selected) {
             thinking = false;
@@ -958,7 +1334,7 @@
           }
           const played = game.move(selected.move);
           if (!played) throw new Error("The chess engine returned an illegal move.");
-          recordMove(played, "b", review, beforeScore);
+          recordMove(played, "b", selected.scores, beforeScore);
           playMoveSound(played);
           thinking = false;
           const ending = gameOverMessage();
@@ -979,11 +1355,14 @@
       }
 
       function startNewGame() {
+        gameGeneration += 1;
+        stopHistoryPlayback();
         game = new Chess();
         selectedSquare = null;
         legalMoves = [];
         lastMove = null;
         reviewMarkers = { w: null, b: null };
+        historyPly = 0;
         thinking = false;
         if (dragState && dragState.ghost) dragState.ghost.remove();
         dragState = null;
@@ -1003,6 +1382,11 @@
         if (elo < 2000 && !thinking) { elo += 100; updateBoardInfo(); }
       });
       $("newGame").addEventListener("click", startNewGame);
+      $("historyStart").addEventListener("click", () => setHistoryPly(0));
+      $("historyBack").addEventListener("click", () => setHistoryPly(historyPly - 1));
+      $("historyPlay").addEventListener("click", toggleHistoryPlayback);
+      $("historyForward").addEventListener("click", () => setHistoryPly(historyPly + 1));
+      $("historyEnd").addEventListener("click", () => setHistoryPly(moveRecords.length));
       $("soundToggle").addEventListener("click", () => {
         soundEnabled = !soundEnabled;
         $("soundToggle").setAttribute("aria-pressed", String(soundEnabled));
