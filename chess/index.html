@@ -766,8 +766,14 @@
           moveListEl.appendChild(row);
         });
         const currentMove = moveListEl.querySelector(".current");
-        if (currentMove) currentMove.scrollIntoView({ block: "nearest" });
-        else if (historyPly === moveRecords.length) moveListEl.scrollTop = moveListEl.scrollHeight;
+        if (currentMove) {
+          const listRect = moveListEl.getBoundingClientRect();
+          const moveRect = currentMove.getBoundingClientRect();
+          if (moveRect.top < listRect.top) moveListEl.scrollTop -= listRect.top - moveRect.top;
+          else if (moveRect.bottom > listRect.bottom) moveListEl.scrollTop += moveRect.bottom - listRect.bottom;
+        } else if (historyPly === moveRecords.length) {
+          moveListEl.scrollTop = moveListEl.scrollHeight;
+        }
         $("moveCount").textContent = moveRecords.length + (moveRecords.length === 1 ? " move played" : " moves played");
       }
 
