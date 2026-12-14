@@ -27,6 +27,9 @@ jobs:
         run: |
           mkdir _site
           cp crypto-chart-assistant.html _site/index.html
+          mkdir -p _site/chess
+          cp chess/index.html _site/chess/index.html
+          cp -R chess/assets _site/chess/assets
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

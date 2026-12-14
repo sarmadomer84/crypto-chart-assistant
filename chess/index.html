@@ -1,0 +1,1030 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111511">
+  <title>Chess — Play a Match</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #111511;
+      --panel: #1b211c;
+      --panel-raised: #222a23;
+      --line: #303a31;
+      --text: #f0f2ec;
+      --muted: #9da69b;
+      --green: #b7cf9f;
+      --green-dark: #758b68;
+      --gold: #e7c982;
+      --red: #df8377;
+      --board-light: #e6e2d4;
+      --board-dark: #71856b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-width: 320px;
+      min-height: 100vh;
+      background:
+        radial-gradient(ellipse at 50% -18%, #34432f 0, transparent 47%),
+        var(--page);
+      color: var(--text);
+      font: 15px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    button { font: inherit; }
+
+    .page {
+      width: min(1120px, calc(100% - 36px));
+      margin: 0 auto;
+      padding: 34px 0 52px;
+    }
+
+    .topbar, .brand, .top-note, .section-heading, .level-control, .player-label, .rating-heading, .rating-row {
+      display: flex;
+      align-items: center;
+    }
+
+    .topbar, .section-heading, .rating-heading { justify-content: space-between; }
+    .brand { gap: 11px; font-size: 15px; font-weight: 700; letter-spacing: .01em; }
+    .brand-mark {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border: 1px solid #53634c;
+      border-radius: 11px;
+      color: var(--green);
+      background: #273126;
+      font-size: 20px;
+    }
+    .top-actions { display: flex; align-items: center; gap: 13px; }
+    .top-note { gap: 8px; color: var(--muted); font-size: 12px; }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #9dc47f; }
+    .sound-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      color: var(--text);
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .sound-toggle[aria-pressed="false"] { color: var(--muted); }
+
+    .intro {
+      display: flex;
+      justify-content: space-between;
+      align-items: end;
+      gap: 24px;
+      margin: 42px 0 24px;
+    }
+    .eyebrow {
+      margin: 0 0 7px;
+      color: var(--green);
+      font-size: 11px;
+      font-weight: 750;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    h1 { margin: 0; font-size: clamp(29px, 5vw, 43px); letter-spacing: -.045em; line-height: 1.1; }
+    .intro-copy { max-width: 530px; margin: 10px 0 0; color: var(--muted); }
+    .rating-pill {
+      flex: 0 0 auto;
+      padding: 9px 13px;
+      border: 1px solid #4b5c45;
+      border-radius: 999px;
+      background: #20291f;
+      color: var(--green);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .game-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.12fr) minmax(310px, .88fr);
+      gap: 18px;
+      align-items: start;
+    }
+    .panel {
+      border: 1px solid var(--line);
+      border-radius: 17px;
+      background: color-mix(in srgb, var(--panel) 95%, transparent);
+      box-shadow: 0 18px 55px #0000001a;
+    }
+    .board-panel { padding: clamp(14px, 3vw, 24px); }
+    .player-label { gap: 10px; min-height: 37px; margin: 0 0 11px; }
+    .avatar {
+      display: grid;
+      width: 32px;
+      height: 32px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel-raised);
+      color: var(--green);
+      font-size: 17px;
+    }
+    .player-name { font-weight: 700; }
+    .player-detail { margin-left: auto; color: var(--muted); font-size: 12px; }
+    .board-wrap {
+      overflow: hidden;
+      border: 5px solid #2a332a;
+      border-radius: 8px;
+      box-shadow: 0 12px 30px #0005;
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      grid-template-rows: repeat(8, minmax(0, 1fr));
+      width: 100%;
+      aspect-ratio: 1;
+      touch-action: none;
+    }
+    .square {
+      position: relative;
+      display: grid;
+      min-width: 0;
+      min-height: 0;
+      padding: 0;
+      place-items: center;
+      border: 0;
+      border-radius: 0;
+      cursor: pointer;
+      line-height: 1;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .square { touch-action: none; }
+    .square.light { background: var(--board-light); }
+    .square.dark { background: var(--board-dark); }
+    .square:focus-visible { z-index: 3; outline: 3px solid #f6d782; outline-offset: -3px; }
+    .square.selected { background-image: linear-gradient(#e9d26a88, #e9d26a88); }
+    .square.last-move { background-image: linear-gradient(#d5d16b66, #d5d16b66); }
+    .square.legal::after {
+      position: absolute;
+      width: 23%;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: #20291e55;
+      content: "";
+    }
+    .square.legal.capture::after {
+      width: 88%;
+      border: 4px solid #29322277;
+      background: transparent;
+    }
+    .piece {
+      z-index: 1;
+      width: 88%;
+      height: 88%;
+      object-fit: contain;
+      line-height: 1;
+      user-select: none;
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
+    .drag-source .piece { opacity: .35; }
+    .dragging, .dragging * { cursor: grabbing !important; user-select: none !important; }
+    .drag-ghost {
+      position: fixed;
+      z-index: 20;
+      width: 64px;
+      height: 64px;
+      pointer-events: none;
+      object-fit: contain;
+      transform: translate(-50%, -50%);
+      filter: drop-shadow(0 5px 5px #0007);
+    }
+    .coordinate {
+      position: absolute;
+      top: 3px;
+      left: 4px;
+      color: #293026a8;
+      font-size: clamp(8px, 1.6vw, 11px);
+      font-weight: 700;
+      line-height: 1;
+    }
+    .square.dark .coordinate { color: #f4f0e2c9; }
+    .check-square { box-shadow: inset 0 0 0 100px #d2453b88; }
+    .rating-marker {
+      position: absolute;
+      z-index: 2;
+      top: 3px;
+      right: 3px;
+      display: inline-flex;
+      min-width: 17px;
+      height: 17px;
+      align-items: center;
+      justify-content: center;
+      padding: 0 3px;
+      border: 1.5px solid #182016;
+      border-radius: 999px;
+      background: var(--marker-color);
+      color: #121710;
+      box-shadow: 0 1px 3px #0009;
+      font-size: 9px;
+      font-weight: 900;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    .board-footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 12px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .board-footer strong { color: var(--text); font-weight: 600; }
+
+    .controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      margin-top: 19px;
+    }
+    .level-label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 11px; }
+    .level-control { gap: 10px; }
+    .level-value { min-width: 78px; color: var(--text); font-size: 16px; font-weight: 750; text-align: center; }
+    .level-value small { color: var(--muted); font-size: 11px; font-weight: 600; }
+    .step-button, .new-game {
+      display: grid;
+      min-width: 37px;
+      height: 37px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel-raised);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .step-button { font-size: 19px; }
+    .step-button:hover:not(:disabled), .new-game:hover { border-color: #697d5e; background: #2a3429; }
+    .step-button:disabled { opacity: .4; cursor: not-allowed; }
+    .new-game {
+      display: inline-flex;
+      gap: 8px;
+      padding: 0 14px;
+      border-color: #718866;
+      background: #819974;
+      color: #142012;
+      font-size: 13px;
+      font-weight: 750;
+    }
+    .new-game:hover { background: #98ae88; color: #142012; }
+
+    .side-panel { overflow: hidden; }
+    .side-section { padding: 19px 20px; }
+    .side-section + .side-section { border-top: 1px solid var(--line); }
+    .section-heading { margin: 0 0 12px; font-size: 14px; }
+    .section-heading small { color: var(--muted); font-size: 11px; font-weight: 500; }
+    .status-card {
+      min-height: 44px;
+      padding: 11px 12px;
+      border: 1px solid #364137;
+      border-radius: 11px;
+      background: #202820;
+      color: #dce5d6;
+      font-size: 13px;
+    }
+    .status-card.thinking { color: var(--gold); }
+    .status-card.ended { color: var(--green); }
+    .rating-heading { margin: 18px 1px 7px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+    .rating-heading span:first-child { flex: 1; }
+    .rating-heading span:not(:first-child) { width: 37px; text-align: center; }
+    .rating-row {
+      min-height: 34px;
+      gap: 8px;
+      border-bottom: 1px solid #ffffff0a;
+      font-size: 12px;
+    }
+    .rating-row:last-child { border-bottom: 0; }
+    .rating-icon {
+      display: grid;
+      width: 21px;
+      height: 21px;
+      flex: 0 0 21px;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--category-bg);
+      color: var(--category);
+      font-size: 12px;
+      font-weight: 850;
+    }
+    .rating-name { flex: 1; color: #e4e8df; }
+    .rating-count { width: 37px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; }
+    .rating-count.you { color: var(--green); font-weight: 750; }
+    .rating-count.bot { color: #bdc3b9; }
+    .move-list { display: grid; max-height: 270px; gap: 6px; overflow: auto; padding: 1px 3px 1px 0; }
+    .move-row {
+      display: grid;
+      grid-template-columns: 30px 19px 1fr auto;
+      gap: 7px;
+      align-items: center;
+      min-height: 31px;
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: #ffffff05;
+      font-size: 12px;
+    }
+    .move-row.latest { background: #b7cf9f12; }
+    .move-no, .move-side { color: var(--muted); }
+    .move-san { font-weight: 700; }
+    .move-badge { color: var(--category); font-size: 10px; font-weight: 700; white-space: nowrap; }
+    .empty-moves { margin: 0; padding: 5px 0; color: var(--muted); font-size: 12px; }
+    .footnote { margin: 12px 1px 0; color: #929b90; font-size: 11px; line-height: 1.55; }
+    .error { margin-top: 9px; color: var(--red); font-size: 12px; }
+    .hidden { display: none; }
+
+    @media (max-width: 800px) {
+      .page { width: min(600px, calc(100% - 24px)); padding-top: 22px; }
+      .intro { align-items: start; margin-top: 32px; }
+      .rating-pill { margin-top: 5px; }
+      .game-layout { grid-template-columns: 1fr; }
+      .drag-ghost { width: 56px; height: 56px; }
+    }
+    @media (max-width: 480px) {
+      .top-note { font-size: 11px; }
+      .intro { display: block; }
+      .rating-pill { display: inline-block; margin-top: 14px; }
+      .controls { align-items: end; }
+      .level-control { gap: 6px; }
+      .new-game { padding: 0 10px; }
+      .side-section { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">♞</span><span>Quiet Knight</span></div>
+      <div class="top-actions">
+        <div class="top-note"><span class="live-dot" aria-hidden="true"></span>Free to play · no account</div>
+        <button class="sound-toggle" id="soundToggle" type="button" aria-pressed="true" aria-label="Turn sound off"><span id="soundIcon" aria-hidden="true">🔊</span><span id="soundText">Sound on</span></button>
+      </div>
+    </header>
+
+    <section class="intro">
+      <div>
+        <p class="eyebrow">Your chess room</p>
+        <h1>A match at your pace.</h1>
+        <p class="intro-copy">Play as White, take your time, and see how every move is rated.</p>
+      </div>
+      <div class="rating-pill" id="ratingPill">BOT&nbsp; · &nbsp;<span id="ratingPillValue">300</span> estimated Elo</div>
+    </section>
+
+    <div class="game-layout">
+      <section class="panel board-panel" aria-label="Chess game">
+        <div class="player-label">
+          <span class="avatar" aria-hidden="true">♟</span>
+          <span class="player-name">Bot</span>
+          <span class="player-detail" id="botPlayerRating">Estimated 300 Elo</span>
+        </div>
+        <div class="board-wrap"><div class="board" id="board" role="grid" aria-label="Chess board"></div></div>
+        <div class="player-label" style="margin: 11px 0 0">
+          <span class="avatar" aria-hidden="true">♙</span>
+          <span class="player-name">You</span>
+          <span class="player-detail">White</span>
+        </div>
+        <div class="board-footer">
+          <span>Move <strong id="moveNumber">1</strong></span>
+          <span id="turnText">Your turn</span>
+        </div>
+        <div class="controls">
+          <div>
+            <span class="level-label">Bot strength · tap to adjust</span>
+            <div class="level-control">
+              <button class="step-button" id="levelDown" type="button" aria-label="Lower bot strength">−</button>
+              <span class="level-value"><span id="levelValue">300</span> <small>Elo</small></span>
+              <button class="step-button" id="levelUp" type="button" aria-label="Raise bot strength">+</button>
+            </div>
+          </div>
+          <button class="new-game" id="newGame" type="button"><span aria-hidden="true">↻</span> New game</button>
+        </div>
+        <p class="footnote">You are White. Drag a piece to move it, or click a piece and its destination. Pawns promote to a queen automatically.</p>
+      </section>
+
+      <aside class="panel side-panel">
+        <section class="side-section">
+          <h2 class="section-heading">Game status <small id="statusHint">Ready when you are</small></h2>
+          <div class="status-card" id="status" role="status" aria-live="polite">Your move. Pick a piece to begin.</div>
+          <div id="engineError" class="error hidden" role="alert"></div>
+          <div class="rating-heading"><span>Move review</span><span>You</span><span>Bot</span></div>
+          <div id="ratingRows" aria-label="Move rating scores"></div>
+          <p class="footnote">Each move is compared with the best line the built-in analysis finds in that position. Brilliant and missed-win scores are intentionally rare.</p>
+        </section>
+        <section class="side-section">
+          <h2 class="section-heading">Moves <small id="moveCount">0 played</small></h2>
+          <div class="move-list" id="moveList" aria-live="polite"><p class="empty-moves">Your moves will appear here.</p></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <script>
+    (() => {
+      "use strict";
+
+      const categories = [
+        { key: "brilliant", name: "Brilliant", icon: "‼", marker: "Bril", color: "#31c5bc", bg: "#31c5bc30" },
+        { key: "best", name: "Best Move", icon: "★", marker: "Best", color: "#a9cf72", bg: "#a9cf7230" },
+        { key: "excellent", name: "Excellent", icon: "✓", marker: "Excl", color: "#68b9df", bg: "#68b9df30" },
+        { key: "good", name: "Good", icon: "◎", marker: "Good", color: "#afb8ac", bg: "#afb8ac30" },
+        { key: "book", name: "Book Move", icon: "▣", marker: "Book", color: "#d8b27f", bg: "#d8b27f30" },
+        { key: "inaccuracy", name: "Inaccuracy", icon: "?!", marker: "?!", color: "#e5bd51", bg: "#e5bd5130" },
+        { key: "mistake", name: "Mistake", icon: "?", marker: "?", color: "#e69840", bg: "#e6984030" },
+        { key: "blunder", name: "Blunder", icon: "‼", marker: "!!", color: "#df655f", bg: "#df655f30" },
+        { key: "missed", name: "Missed Win", icon: "×", marker: "×", color: "#df655f", bg: "#df655f30" }
+      ];
+      const pieceValue = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+      const book = {
+        "": ["e4", "d4", "c4", "Nf3", "Nc3"],
+        "e4": ["e5", "c5", "e6", "c6", "Nf6", "d6", "d5"],
+        "d4": ["d5", "Nf6", "e6", "c5", "d6"],
+        "c4": ["e5", "Nf6", "c5", "e6"],
+        "Nf3": ["d5", "Nf6", "c5", "e6"],
+        "e4 e5": ["Nf3", "Nc3", "Bc4"],
+        "e4 c5": ["Nf3", "d4", "Nc3"],
+        "e4 e6": ["d4", "Nf3", "Nc3"],
+        "d4 d5": ["c4", "Nf3", "Bf4"],
+        "d4 Nf6": ["c4", "Nf3", "Nc3"],
+        "c4 e5": ["Nc3", "g3"],
+        "Nf3 d5": ["d4", "g3", "c4"]
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const boardEl = $("board");
+      const statusEl = $("status");
+      const moveListEl = $("moveList");
+      const ratingRowsEl = $("ratingRows");
+      let game = new Chess();
+      let elo = 300;
+      let selectedSquare = null;
+      let legalMoves = [];
+      let lastMove = null;
+      let thinking = false;
+      let moveRecords = [];
+      let counts = { w: {}, b: {} };
+      let reviewMarkers = { w: null, b: null };
+      let dragState = null;
+      let suppressClick = false;
+      let soundEnabled = true;
+      let audioContext = null;
+
+      function showEngineError(message) {
+        $("engineError").textContent = message;
+        $("engineError").classList.remove("hidden");
+      }
+
+      function setStatus(message, state) {
+        statusEl.textContent = message;
+        statusEl.className = "status-card" + (state ? " " + state : "");
+      }
+
+      function squareName(file, row) {
+        return "abcdefgh"[file] + (8 - row);
+      }
+
+      function moveKey(move) {
+        return move.from + move.to + (move.promotion || "");
+      }
+
+      function pieceCode(piece) {
+        return piece.color + piece.type.toUpperCase();
+      }
+
+      function drawBoard() {
+        const squares = [];
+        const position = game.board();
+        const checkedKing = game.in_check() ? game.board().flatMap((rank, row) =>
+          rank.map((piece, file) => piece && piece.type === "k" && piece.color === game.turn() ? squareName(file, row) : null)
+        ).find(Boolean) : null;
+        for (let row = 0; row < 8; row += 1) {
+          for (let file = 0; file < 8; file += 1) {
+            const name = squareName(file, row);
+            const piece = position[row][file];
+            const square = document.createElement("button");
+            square.type = "button";
+            square.className = "square " + ((row + file) % 2 === 0 ? "light" : "dark");
+            square.setAttribute("role", "gridcell");
+            square.setAttribute("aria-label", (piece ? (piece.color === "w" ? "White " : "Black ") + piece.type : "Empty") + " " + name);
+            square.dataset.square = name;
+            if (selectedSquare === name) square.classList.add("selected");
+            if (lastMove && (lastMove.from === name || lastMove.to === name)) square.classList.add("last-move");
+            if (checkedKing === name) square.classList.add("check-square");
+            if (legalMoves.some((move) => move.to === name)) {
+              square.classList.add("legal");
+              if (position[row][file]) square.classList.add("capture");
+            }
+            if (dragState && dragState.dragging && dragState.from === name) square.classList.add("drag-source");
+            if (file === 0) {
+              const rank = document.createElement("span");
+              rank.className = "coordinate";
+              rank.textContent = String(8 - row);
+              square.appendChild(rank);
+            }
+            if (piece) {
+              const image = document.createElement("img");
+              image.className = "piece";
+              image.src = "assets/pieces/" + pieceCode(piece) + ".png";
+              image.alt = (piece.color === "w" ? "White " : "Black ") + piece.type;
+              image.draggable = false;
+              square.appendChild(image);
+            }
+            const review = Object.values(reviewMarkers).find((marker) => marker && marker.square === name);
+            if (review) {
+              const marker = document.createElement("span");
+              marker.className = "rating-marker";
+              marker.style.setProperty("--marker-color", review.category.color);
+              marker.textContent = review.category.marker;
+              marker.title = (review.color === "w" ? "Your move: " : "Bot move: ") + review.category.name;
+              marker.setAttribute("aria-label", marker.title);
+              square.appendChild(marker);
+            }
+            if (row === 7) {
+              const fileLabel = document.createElement("span");
+              fileLabel.className = "coordinate";
+              fileLabel.style.top = "auto";
+              fileLabel.style.left = "auto";
+              fileLabel.style.right = "4px";
+              fileLabel.style.bottom = "3px";
+              fileLabel.textContent = "abcdefgh"[file];
+              square.appendChild(fileLabel);
+            }
+            square.addEventListener("click", onSquareClick);
+            squares.push(square);
+          }
+        }
+        boardEl.replaceChildren(...squares);
+      }
+
+      function drawRatings() {
+        ratingRowsEl.replaceChildren();
+        categories.forEach((category) => {
+          const row = document.createElement("div");
+          row.className = "rating-row";
+          row.style.setProperty("--category", category.color);
+          row.style.setProperty("--category-bg", category.bg);
+          const icon = document.createElement("span");
+          icon.className = "rating-icon";
+          icon.textContent = category.icon;
+          const name = document.createElement("span");
+          name.className = "rating-name";
+          name.textContent = category.name;
+          const you = document.createElement("span");
+          you.className = "rating-count you";
+          you.textContent = counts.w[category.key] || "0";
+          const bot = document.createElement("span");
+          bot.className = "rating-count bot";
+          bot.textContent = counts.b[category.key] || "0";
+          row.append(icon, name, you, bot);
+          ratingRowsEl.appendChild(row);
+        });
+      }
+
+      function drawMoves() {
+        moveListEl.replaceChildren();
+        if (!moveRecords.length) {
+          const empty = document.createElement("p");
+          empty.className = "empty-moves";
+          empty.textContent = "Your moves will appear here.";
+          moveListEl.appendChild(empty);
+        }
+        moveRecords.forEach((record, index) => {
+          const row = document.createElement("div");
+          row.className = "move-row" + (index === moveRecords.length - 1 ? " latest" : "");
+          row.style.setProperty("--category", record.category.color);
+          const number = document.createElement("span");
+          number.className = "move-no";
+          number.textContent = record.color === "w" ? (Math.floor(index / 2) + 1) + "." : "";
+          const side = document.createElement("span");
+          side.className = "move-side";
+          side.textContent = record.color === "w" ? "You" : "Bot";
+          const san = document.createElement("span");
+          san.className = "move-san";
+          san.textContent = record.san;
+          const badge = document.createElement("span");
+          badge.className = "move-badge";
+          badge.textContent = record.category.name;
+          badge.title = "Move rating: " + record.category.name;
+          row.append(number, side, san, badge);
+          moveListEl.appendChild(row);
+        });
+        moveListEl.scrollTop = moveListEl.scrollHeight;
+        $("moveCount").textContent = moveRecords.length + (moveRecords.length === 1 ? " move played" : " moves played");
+      }
+
+      function updateBoardInfo() {
+        $("moveNumber").textContent = String(Math.floor(game.history().length / 2) + 1);
+        $("turnText").textContent = game.game_over() ? "Game over" : thinking ? "Bot is thinking…" : game.turn() === "w" ? "Your turn" : "Bot's turn";
+        $("levelValue").textContent = String(elo);
+        $("ratingPillValue").textContent = String(elo);
+        $("botPlayerRating").textContent = "Estimated " + elo + " Elo";
+        $("levelDown").disabled = thinking || elo <= 300;
+        $("levelUp").disabled = thinking || elo >= 2000;
+        drawBoard();
+        drawRatings();
+        drawMoves();
+      }
+
+      function centerValue(file, row) {
+        return 7 - (Math.abs(file - 3.5) + Math.abs(row - 3.5));
+      }
+
+      function evaluate(position) {
+        let whiteScore = 0;
+        const board = position.board();
+        for (let row = 0; row < 8; row += 1) {
+          for (let file = 0; file < 8; file += 1) {
+            const piece = board[row][file];
+            if (!piece) continue;
+            const sign = piece.color === "w" ? 1 : -1;
+            const advance = piece.color === "w" ? 6 - row : row - 1;
+            const center = centerValue(file, row);
+            let bonus = 0;
+            if (piece.type === "p") bonus = advance * 7 + center * 1.5;
+            if (piece.type === "n") bonus = center * 8;
+            if (piece.type === "b") bonus = center * 4;
+            if (piece.type === "q") bonus = center * 1.5;
+            if (piece.type === "k") bonus = -center * 3;
+            whiteScore += sign * (pieceValue[piece.type] + bonus);
+          }
+        }
+        const score = whiteScore;
+        return position.turn() === "w" ? score : -score;
+      }
+
+      function moveOrderValue(move) {
+        let value = move.captured ? pieceValue[move.captured] * 10 - pieceValue[move.piece] : 0;
+        if (move.promotion) value += pieceValue[move.promotion];
+        if (move.flags && (move.flags.includes("k") || move.flags.includes("q"))) value += 30;
+        return value;
+      }
+
+      function orderedMoves(position) {
+        return position.moves({ verbose: true }).sort((a, b) => moveOrderValue(b) - moveOrderValue(a));
+      }
+
+      function negamax(position, depth, alpha, beta, ply) {
+        const moves = orderedMoves(position);
+        if (!moves.length) return position.in_check() ? -100000 + ply : 0;
+        if (depth <= 0) return evaluate(position);
+        let best = -Infinity;
+        for (const move of moves) {
+          position.move(move);
+          const score = -negamax(position, depth - 1, -beta, -alpha, ply + 1);
+          position.undo();
+          if (score > best) best = score;
+          if (score > alpha) alpha = score;
+          if (alpha >= beta) break;
+        }
+        return best;
+      }
+
+      function scoreLegalMoves(position, depth) {
+        const moves = orderedMoves(position);
+        const scores = [];
+        for (const move of moves) {
+          position.move(move);
+          const score = -negamax(position, depth - 1, -Infinity, Infinity, 1);
+          position.undo();
+          scores.push({ move, score });
+        }
+        return scores;
+      }
+
+      function engineDepth() {
+        if (elo <= 500) return 1;
+        if (elo <= 1300) return 2;
+        return 3;
+      }
+
+      function chooseBotMove(position) {
+        const moves = orderedMoves(position);
+        if (!moves.length) return null;
+        const depth = engineDepth();
+        let bestScore = -Infinity;
+        let alpha = -Infinity;
+        const scores = [];
+        for (const move of moves) {
+          position.move(move);
+          const score = -negamax(position, depth - 1, -Infinity, -alpha, 1);
+          position.undo();
+          scores.push({ move, score });
+          if (score > bestScore) bestScore = score;
+          if (score > alpha) alpha = score;
+        }
+
+        const temperature = Math.max(12, 410 - (elo - 300) * 0.36);
+        const blunderChance = Math.max(0.015, (1350 - elo) / 2300);
+        const blunderRange = Math.max(80, 1050 - (elo - 300) * 0.85);
+        let pool = scores;
+        if (Math.random() < blunderChance) {
+          const weaker = scores.filter((entry) => bestScore - entry.score > 45 && bestScore - entry.score <= blunderRange);
+          if (weaker.length) pool = weaker;
+        }
+        const pick = pool.reduce((best, entry) => {
+          const random = Math.max(Number.EPSILON, Math.random());
+          const utility = entry.score + temperature * -Math.log(-Math.log(random));
+          return !best || utility > best.utility ? { move: entry.move, utility } : best;
+        }, null);
+        return pick ? scores.find((entry) => moveKey(entry.move) === moveKey(pick.move)) : null;
+      }
+
+      function findBookMove(move) {
+        const history = game.history().slice(0, -1);
+        if (history.length > 10) return false;
+        const prefix = history.join(" ");
+        return (book[prefix] || []).includes(move.san);
+      }
+
+      function classifyMove(move, moveScores, beforeScore) {
+        const chosen = moveScores.find((entry) => moveKey(entry.move) === moveKey(move));
+        if (!chosen || !moveScores.length) return categories.find((category) => category.key === "good");
+        const bestScore = Math.max(...moveScores.map((entry) => entry.score));
+        const loss = Math.max(0, bestScore - chosen.score);
+        if (bestScore >= 650 && chosen.score <= 250) return categories.find((category) => category.key === "missed");
+
+        if (loss <= 5 && move.piece !== "p" && move.piece !== "k" && !move.captured) {
+          const toSquare = move.to;
+          const isAttacked = game.moves({ verbose: true }).some((reply) => reply.to === toSquare && reply.captured);
+          if (isAttacked && chosen.score >= beforeScore + 180) {
+            return categories.find((category) => category.key === "brilliant");
+          }
+        }
+        if (findBookMove(move)) return categories.find((category) => category.key === "book");
+        if (loss <= 12) return categories.find((category) => category.key === "best");
+        if (loss <= 30) return categories.find((category) => category.key === "excellent");
+        if (loss <= 70) return categories.find((category) => category.key === "good");
+        if (loss <= 150) return categories.find((category) => category.key === "inaccuracy");
+        if (loss <= 300) return categories.find((category) => category.key === "mistake");
+        return categories.find((category) => category.key === "blunder");
+      }
+
+      function recordMove(move, color, moveScores, beforeScore) {
+        const category = classifyMove(move, moveScores, beforeScore);
+        counts[color][category.key] = (counts[color][category.key] || 0) + 1;
+        moveRecords.push({ color, san: move.san, category });
+        lastMove = { from: move.from, to: move.to };
+        Object.keys(reviewMarkers).forEach((side) => {
+          if (reviewMarkers[side] && (reviewMarkers[side].square === move.from || reviewMarkers[side].square === move.to)) {
+            reviewMarkers[side] = null;
+          }
+        });
+        reviewMarkers[color] = { square: move.to, category, color };
+        return category;
+      }
+
+      function playMoveSound(move) {
+        if (!soundEnabled) return;
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) {
+          showEngineError("This browser does not support move sounds.");
+          return;
+        }
+        try {
+          if (!audioContext) audioContext = new AudioContextClass();
+          if (audioContext.state === "suspended") {
+            audioContext.resume().catch(() => showEngineError("The browser blocked move sound playback."));
+          }
+          const now = audioContext.currentTime;
+          const oscillator = audioContext.createOscillator();
+          const volume = audioContext.createGain();
+          const checked = game.in_check();
+          const frequency = move.captured ? 250 : checked ? 720 : 460;
+          oscillator.type = "sine";
+          oscillator.frequency.setValueAtTime(frequency, now);
+          if (move.promotion) oscillator.frequency.linearRampToValueAtTime(880, now + 0.09);
+          volume.gain.setValueAtTime(0.0001, now);
+          volume.gain.exponentialRampToValueAtTime(0.12, now + 0.012);
+          volume.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+          oscillator.connect(volume);
+          volume.connect(audioContext.destination);
+          oscillator.start(now);
+          oscillator.stop(now + 0.14);
+        } catch (error) {
+          showEngineError(error instanceof Error ? "Move sound failed: " + error.message : "Move sound failed.");
+        }
+      }
+
+      function gameOverMessage() {
+        if (game.in_checkmate()) return game.turn() === "w" ? "Checkmate — the bot wins this game." : "Checkmate — you win!";
+        if (game.in_stalemate()) return "Draw by stalemate.";
+        if (game.in_threefold_repetition()) return "Draw by threefold repetition.";
+        if (game.insufficient_material()) return "Draw — not enough material to checkmate.";
+        if (game.in_draw()) return "The game is a draw.";
+        return "";
+      }
+
+      function playMove(from, to) {
+        if (!selectedSquare || selectedSquare !== from) return false;
+        const chosen = legalMoves.find((move) => move.to === to);
+        if (!chosen) return false;
+        const beforeScore = evaluate(game);
+        const review = scoreLegalMoves(game, 2);
+        const played = game.move({ from, to, promotion: "q" });
+        if (!played) return false;
+        recordMove(played, "w", review, beforeScore);
+        playMoveSound(played);
+        selectedSquare = null;
+        legalMoves = [];
+        afterMove();
+        return true;
+      }
+
+      function onSquareClick(event) {
+        if (suppressClick) {
+          suppressClick = false;
+          return;
+        }
+        if (thinking || game.game_over() || game.turn() !== "w") return;
+        const square = event.currentTarget.dataset.square;
+        const piece = game.get(square);
+        if (selectedSquare) {
+          if (playMove(selectedSquare, square)) return;
+        }
+        if (piece && piece.color === "w") {
+          selectedSquare = square;
+          legalMoves = game.moves({ square, verbose: true });
+          drawBoard();
+        } else {
+          selectedSquare = null;
+          legalMoves = [];
+          drawBoard();
+        }
+      }
+
+      function onPointerDown(event) {
+        if (thinking || game.game_over() || game.turn() !== "w" || event.button !== 0) return;
+        const square = event.target.closest("[data-square]");
+        if (!square) return;
+        const name = square.dataset.square;
+        const piece = game.get(name);
+        if (!piece || piece.color !== "w") return;
+        event.preventDefault();
+        selectedSquare = name;
+        legalMoves = game.moves({ square: name, verbose: true });
+        dragState = { pointerId: event.pointerId, from: name, x: event.clientX, y: event.clientY, dragging: false, ghost: null };
+        drawBoard();
+      }
+
+      function onPointerMove(event) {
+        if (!dragState || dragState.pointerId !== event.pointerId) return;
+        if (!dragState.dragging && Math.hypot(event.clientX - dragState.x, event.clientY - dragState.y) > 5) {
+          dragState.dragging = true;
+          const piece = game.get(dragState.from);
+          const ghost = document.createElement("img");
+          ghost.className = "drag-ghost";
+          ghost.src = "assets/pieces/" + pieceCode(piece) + ".png";
+          ghost.alt = "";
+          document.body.appendChild(ghost);
+          dragState.ghost = ghost;
+          document.body.classList.add("dragging");
+          drawBoard();
+        }
+        if (dragState.dragging) {
+          dragState.ghost.style.left = event.clientX + "px";
+          dragState.ghost.style.top = event.clientY + "px";
+          event.preventDefault();
+        }
+      }
+
+      function onPointerUp(event) {
+        if (!dragState || dragState.pointerId !== event.pointerId) return;
+        const currentDrag = dragState;
+        dragState = null;
+        if (currentDrag.ghost) currentDrag.ghost.remove();
+        document.body.classList.remove("dragging");
+        if (currentDrag.dragging) {
+          event.preventDefault();
+          const target = document.elementFromPoint(event.clientX, event.clientY);
+          const square = target && target.closest("[data-square]");
+          if (square && !playMove(currentDrag.from, square.dataset.square)) {
+            const piece = game.get(square.dataset.square);
+            if (piece && piece.color === "w" && !thinking) {
+              selectedSquare = square.dataset.square;
+              legalMoves = game.moves({ square: selectedSquare, verbose: true });
+            } else {
+              selectedSquare = null;
+              legalMoves = [];
+            }
+          }
+        }
+        suppressClick = true;
+        window.setTimeout(() => { suppressClick = false; }, 0);
+        drawBoard();
+      }
+
+      function onPointerCancel(event) {
+        if (!dragState || dragState.pointerId !== event.pointerId) return;
+        if (dragState.ghost) dragState.ghost.remove();
+        dragState = null;
+        document.body.classList.remove("dragging");
+        drawBoard();
+      }
+
+      function afterMove() {
+        const ending = gameOverMessage();
+        updateBoardInfo();
+        if (ending) {
+          setStatus(ending, "ended");
+          $("statusHint").textContent = "Game finished";
+          return;
+        }
+        thinking = true;
+        setStatus("The bot is thinking…", "thinking");
+        updateBoardInfo();
+        window.setTimeout(botTurn, 80);
+      }
+
+      function botTurn() {
+        try {
+          const beforeScore = evaluate(game);
+          const review = scoreLegalMoves(game, 2);
+          const selected = chooseBotMove(game);
+          if (!selected) {
+            thinking = false;
+            setStatus(gameOverMessage() || "The game has ended.", "ended");
+            updateBoardInfo();
+            return;
+          }
+          const played = game.move(selected.move);
+          if (!played) throw new Error("The chess engine returned an illegal move.");
+          recordMove(played, "b", review, beforeScore);
+          playMoveSound(played);
+          thinking = false;
+          const ending = gameOverMessage();
+          updateBoardInfo();
+          if (ending) {
+            setStatus(ending, "ended");
+            $("statusHint").textContent = "Game finished";
+          } else {
+            setStatus(game.in_check() ? "Your king is in check — find a safe move." : "Your move. Take your time.");
+            $("statusHint").textContent = "Game in progress";
+          }
+        } catch (error) {
+          thinking = false;
+          setStatus("The bot could not finish its move. Please start a new game.", "ended");
+          showEngineError(error instanceof Error ? error.message : "Unexpected chess engine error.");
+          updateBoardInfo();
+        }
+      }
+
+      function startNewGame() {
+        game = new Chess();
+        selectedSquare = null;
+        legalMoves = [];
+        lastMove = null;
+        reviewMarkers = { w: null, b: null };
+        thinking = false;
+        if (dragState && dragState.ghost) dragState.ghost.remove();
+        dragState = null;
+        document.body.classList.remove("dragging");
+        moveRecords = [];
+        counts = { w: {}, b: {} };
+        $("engineError").classList.add("hidden");
+        $("statusHint").textContent = "Ready when you are";
+        setStatus("Your move. Pick a piece to begin.");
+        updateBoardInfo();
+      }
+
+      $("levelDown").addEventListener("click", () => {
+        if (elo > 300 && !thinking) { elo -= 100; updateBoardInfo(); }
+      });
+      $("levelUp").addEventListener("click", () => {
+        if (elo < 2000 && !thinking) { elo += 100; updateBoardInfo(); }
+      });
+      $("newGame").addEventListener("click", startNewGame);
+      $("soundToggle").addEventListener("click", () => {
+        soundEnabled = !soundEnabled;
+        $("soundToggle").setAttribute("aria-pressed", String(soundEnabled));
+        $("soundToggle").setAttribute("aria-label", soundEnabled ? "Turn sound off" : "Turn sound on");
+        $("soundIcon").textContent = soundEnabled ? "🔊" : "🔇";
+        $("soundText").textContent = soundEnabled ? "Sound on" : "Sound off";
+      });
+      boardEl.addEventListener("pointerdown", onPointerDown);
+      document.addEventListener("pointermove", onPointerMove, { passive: false });
+      document.addEventListener("pointerup", onPointerUp);
+      document.addEventListener("pointercancel", onPointerCancel);
+
+      if (typeof Chess === "undefined") {
+        showEngineError("Could not load the chess rules library. Check your internet connection and reload the page.");
+        $("levelUp").disabled = true;
+        $("levelDown").disabled = true;
+        $("newGame").disabled = true;
+        setStatus("Chess could not start because its rules library did not load.", "ended");
+      } else {
+        updateBoardInfo();
+      }
+    })();
+  </script>
+</body>
+</html>

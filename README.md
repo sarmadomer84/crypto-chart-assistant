@@ -4,7 +4,11 @@ A standalone Sorani Kurdish crypto market dashboard with live charts, heuristic 
 
 ## GitHub Pages
 
-The GitHub Actions workflow deploys `crypto-chart-assistant.html` as the site's `index.html`. After the first push, make sure the repository's **Settings → Pages** source is set to **GitHub Actions**. The Pages URL will appear in the deployment workflow.
+The GitHub Actions workflow deploys `crypto-chart-assistant.html` as the site's `index.html`. It also publishes the chess game at `/chess/`. After the first push, make sure the repository's **Settings → Pages** source is set to **GitHub Actions**. The Pages URL will appear in the deployment workflow.
+
+## Chess
+
+Play the chess bot at `/chess/`. You play White; drag a piece or click it and its destination. Use the **+** and **−** buttons to choose an estimated bot strength from 300 to 2000 Elo in 100-point steps. Every move is given a rating inspired by the common Brilliant, Best Move, Excellent, Good, Book Move, Inaccuracy, Mistake, Blunder, and Missed Win labels; the latest rating is marked on the moved piece. Sound is on by default and can be toggled. Ratings are approximate, not official or calibrated Elo scores. The game uses chess.js for legal moves and a lightweight in-browser search engine for the bot. Piece artwork is from the chessboard.js Wikipedia theme (MIT).
 
 ## Notes
 
